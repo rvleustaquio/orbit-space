@@ -1,0 +1,12 @@
+node_modules
+dist
+packaging/**/pkg
+packaging/**/src
+packaging/**/*.pkg.tar*
+packaging/**/*.pacman
+build/icons
+package-lock.json
+*.png
+*.svg
+*.ico
+*.deb

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Orbit Space
+Comment=Multi-webapp desktop client with isolated profiles
+Exec=orbit-space %U
+Icon=orbit-space
+Type=Application
+Categories=Network;Office;
+StartupWMClass=orbit-space
+Terminal=false
+StartupNotify=true

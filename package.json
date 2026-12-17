@@ -1,0 +1,83 @@
+{
+  "name": "orbit-space",
+  "version": "0.1.0",
+  "productName": "Orbit Space",
+  "description": "Multi-webapp desktop client with isolated profiles",
+  "main": "src/main/index.js",
+  "author": "Orbit Space",
+  "homepage": "https://github.com/orbit-space/orbit-space",
+  "desktopName": "orbit-space",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --enable-logging",
+    "dist": "bash scripts/package-linux.sh all",
+    "dist:deb": "bash scripts/package-linux.sh deb",
+    "dist:arch": "bash scripts/package-linux.sh arch",
+    "dist:dir": "electron-builder --linux dir --x64 --publish never",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "electron": "^35.7.5",
+    "electron-builder": "^26.18.0",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.2.0",
+    "globals": "^16.5.0",
+    "prettier": "^3.10.3"
+  },
+  "allowScripts": {
+    "electron@35.7.5": true,
+    "electron-builder@26.18.0": true
+  },
+  "build": {
+    "appId": "app.orbitspace.desktop",
+    "productName": "Orbit Space",
+    "executableName": "orbit-space",
+    "copyright": "Copyright © 2026 Orbit Space",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json",
+      "LICENSE"
+    ],
+    "extraMetadata": {
+      "main": "src/main/index.js"
+    },
+    "linux": {
+      "artifactName": "${name}-${version}-${arch}.${ext}",
+      "category": "Network",
+      "maintainer": "Orbit Space <orbit-space@local>",
+      "vendor": "Orbit Space",
+      "synopsis": "Multi-webapp desktop client with isolated profiles",
+      "description": "Painel único para webapps do dia a dia, cada um com perfil isolado.",
+      "executableName": "orbit-space",
+      "desktop": {
+        "entry": {
+          "Name": "Orbit Space",
+          "Comment": "Multi-webapp desktop client with isolated profiles",
+          "Categories": "Network;Office;",
+          "StartupWMClass": "orbit-space"
+        }
+      },
+      "icon": "build/icons",
+      "syncDesktopName": true,
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
+  }
+}

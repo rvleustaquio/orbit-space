@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.gstatic.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-src https: http:;"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Orbit Space</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <aside id="sidebar" class="sidebar" aria-label="Serviços">
+      <nav id="service-list" class="service-list" role="list"></nav>
+      <div class="sidebar-footer">
+        <button
+          id="btn-add"
+          class="icon-btn"
+          type="button"
+          title="Adicionar serviço"
+          aria-label="Adicionar serviço"
+        >
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path
+              d="M10 4v12M4 10h12"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+        <button
+          id="btn-app-settings"
+          class="icon-btn solid"
+          type="button"
+          title="Configurações do app"
+          aria-label="Configurações do app"
+        >
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path
+              d="M8.2 2.5h3.6l.4 1.6a5.8 5.8 0 0 1 1.5.9l1.6-.5 1.8 3.1-1.2 1.2c.1.4.1.8.1 1.2s0 .8-.1 1.2l1.2 1.2-1.8 3.1-1.6-.5a5.8 5.8 0 0 1-1.5.9l-.4 1.6H8.2l-.4-1.6a5.8 5.8 0 0 1-1.5-.9l-1.6.5L3 12.4l1.2-1.2a5.9 5.9 0 0 1-.1-1.2c0-.4 0-.8.1-1.2L3 7.6 4.8 4.5l1.6.5a5.8 5.8 0 0 1 1.5-.9l.3-1.6Z"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linejoin="round"
+            />
+            <circle cx="10" cy="10" r="2.4" stroke="currentColor" stroke-width="1.4" />
+          </svg>
+        </button>
+      </div>
+    </aside>
+
+    <section id="stage" class="stage">
+      <main id="empty" class="empty" hidden>
+        <div class="empty-inner">
+          <p class="empty-kicker">Orbit Space</p>
+          <h1>Seus webapps, um painel.</h1>
+          <p class="empty-copy">
+            Adicione WhatsApp, Gmail e outros com perfis isolados — cada conta no seu próprio cookie
+            jar.
+          </p>
+          <button id="btn-empty-add" class="primary-btn" type="button">Adicionar serviço</button>
+        </div>
+      </main>
+      <div id="views-root" class="views-root" aria-live="polite">
+        <div id="split-divider" class="split-divider" hidden title="Arrastar para ajustar"></div>
+      </div>
+    </section>
+
+    <dialog id="modal-add" class="modal">
+      <form id="form-add" method="dialog">
+        <header class="modal-header">
+          <h2>Novo serviço</h2>
+          <button type="button" class="icon-btn ghost" id="btn-close-modal" aria-label="Fechar">
+            ×
+          </button>
+        </header>
+        <div class="field">
+          <label for="preset">Preset</label>
+          <select id="preset" name="preset"></select>
+        </div>
+        <div class="field">
+          <label for="name">Nome</label>
+          <input id="name" name="name" type="text" placeholder="ex: Gmail Pessoal" required />
+        </div>
+        <div class="field">
+          <label for="url">URL</label>
+          <input id="url" name="url" type="url" placeholder="https://…" required />
+        </div>
+        <div class="field">
+          <label for="color">Cor</label>
+          <input id="color" name="color" type="color" value="#25D366" />
+        </div>
+        <div class="field switch-field" id="import-browser-field" hidden>
+          <div>
+            <label for="import-browser-session">Importar sessão do navegador</label>
+            <p class="field-hint" id="import-browser-hint">
+              Copia cookies do Brave/Chrome para o serviço embutido (snapshot, não sync ao vivo).
+              Feche o navegador se falhar.
+            </p>
+          </div>
+          <input id="import-browser-session" name="importBrowserSession" type="checkbox" />
+        </div>
+        <footer class="modal-footer">
+          <button type="button" class="ghost-btn" id="btn-cancel">Cancelar</button>
+          <button type="submit" class="primary-btn">Adicionar</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="modal-settings" class="modal modal-wide">
+      <form id="form-settings" method="dialog">
+        <header class="modal-header">
+          <h2 id="settings-title">Configurações</h2>
+          <button type="button" class="icon-btn ghost" id="btn-close-settings" aria-label="Fechar">
+            ×
+          </button>
+        </header>
+        <div class="identity-row">
+          <button type="button" class="icon-preview" id="set-icon-preview" title="Escolher ícone">
+            ?
+          </button>
+          <div class="identity-fields">
+            <div class="field">
+              <label for="set-name">Nome</label>
+              <input id="set-name" name="name" type="text" required maxlength="64" />
+            </div>
+            <div class="field">
+              <label for="set-color">Cor do ícone</label>
+              <input id="set-color" name="color" type="color" value="#25D366" />
+            </div>
+          </div>
+        </div>
+        <p class="field-hint">Clique no ícone para buscar outro.</p>
+        <div class="field switch-field">
+          <div>
+            <label for="set-hibernate">Hibernar quando inativo</label>
+            <p class="field-hint">
+              Desliga ao trocar de serviço. Sem isso, inicia com o app e fica quente por um tempo.
+            </p>
+          </div>
+          <input id="set-hibernate" name="hibernate" type="checkbox" />
+        </div>
+        <div class="field switch-field">
+          <div>
+            <label for="set-spellcheck">Correção ortográfica</label>
+          </div>
+          <input id="set-spellcheck" name="spellcheck" type="checkbox" />
+        </div>
+        <div class="field" id="spellcheck-langs-field">
+          <label>Idiomas</label>
+          <div id="spellcheck-langs" class="lang-list"></div>
+        </div>
+        <footer class="modal-footer">
+          <button type="button" class="ghost-btn" id="btn-cancel-settings">Cancelar</button>
+          <button type="submit" class="primary-btn">Salvar</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="modal-app-settings" class="modal">
+      <form id="form-app-settings" method="dialog">
+        <header class="modal-header">
+          <h2>Configurações do app</h2>
+          <button
+            type="button"
+            class="icon-btn ghost"
+            id="btn-close-app-settings"
+            aria-label="Fechar"
+          >
+            ×
+          </button>
+        </header>
+        <div class="field switch-field">
+          <div>
+            <label for="set-start-maximized">Iniciar maximizado</label>
+            <p class="field-hint">Abre a janela em tela maximizada ao iniciar o Orbit Space.</p>
+          </div>
+          <input id="set-start-maximized" name="startMaximized" type="checkbox" />
+        </div>
+        <footer class="modal-footer">
+          <button type="button" class="ghost-btn" id="btn-cancel-app-settings">Cancelar</button>
+          <button type="submit" class="primary-btn">Salvar</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="modal-icons" class="modal modal-wide">
+      <div class="modal-body">
+        <header class="modal-header">
+          <h2>Escolher ícone</h2>
+          <button type="button" class="icon-btn ghost" id="btn-close-icons" aria-label="Fechar">
+            ×
+          </button>
+        </header>
+        <div class="field">
+          <label for="set-icon-search">Buscar</label>
+          <div class="icon-search-row">
+            <input
+              id="set-icon-search"
+              type="search"
+              placeholder="whatsapp, gmail…"
+              autocomplete="off"
+            />
+            <button type="button" class="ghost-btn" id="btn-clear-icon">Usar iniciais</button>
+          </div>
+        </div>
+        <div id="icon-results" class="icon-results" role="listbox"></div>
+        <p class="field-hint" id="icon-search-status">Sugestões populares</p>
+        <footer class="modal-footer">
+          <button type="button" class="ghost-btn" id="btn-done-icons">Fechar</button>
+        </footer>
+      </div>
+    </dialog>
+
+    <script src="app.js"></script>
+  </body>
+</html>

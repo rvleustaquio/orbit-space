@@ -1,0 +1,49 @@
+# Maintainer: Orbit Space
+#
+# Usage (from repo root):
+#   npm run dist:dir
+#   cd packaging/arch && makepkg -si
+#
+# Or simply: npm run dist:arch
+
+pkgname=orbit-space
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Multi-webapp desktop client with isolated profiles"
+arch=('x86_64')
+url="https://github.com/orbit-space/orbit-space"
+license=('MIT')
+depends=('gtk3' 'nss' 'libxss' 'libnotify' 'xdg-utils' 'libxtst' 'util-linux-libs')
+options=('!strip' '!emptydirs' '!debug')
+source=()
+sha256sums=()
+
+package() {
+  local root
+  root="$(realpath "$startdir/../..")"
+  local app="${root}/dist/linux-unpacked"
+  [[ -d "$app" ]] || {
+    echo "Run 'npm run dist:dir' from the repo root first." >&2
+    return 1
+  }
+
+  install -d "$pkgdir/opt/Orbit Space"
+  cp -a "$app/." "$pkgdir/opt/Orbit Space/"
+
+  install -d "$pkgdir/usr/bin"
+  ln -s "/opt/Orbit Space/orbit-space" "$pkgdir/usr/bin/orbit-space"
+
+  install -Dm644 "$root/build/orbit-space.desktop" \
+    "$pkgdir/usr/share/applications/orbit-space.desktop"
+  install -Dm644 "$root/build/icons/128x128.png" \
+    "$pkgdir/usr/share/icons/hicolor/128x128/apps/orbit-space.png"
+  install -Dm644 "$root/build/icons/256x256.png" \
+    "$pkgdir/usr/share/icons/hicolor/256x256/apps/orbit-space.png"
+  install -Dm644 "$root/build/icons/512x512.png" \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/orbit-space.png"
+  install -Dm644 "$root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+
+  if [[ -f "$pkgdir/opt/Orbit Space/chrome-sandbox" ]]; then
+    chmod 4755 "$pkgdir/opt/Orbit Space/chrome-sandbox"
+  fi
+}
