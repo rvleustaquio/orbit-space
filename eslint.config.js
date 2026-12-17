@@ -16,7 +16,7 @@ module.exports = [
   js.configs.recommended,
   eslintConfigPrettier,
   {
-    files: ['src/main/**/*.js', 'scripts/**/*.{js,mjs,cjs}'],
+    files: ['src/main/**/*.js', 'src/recipes/**/*.js', 'scripts/**/*.{js,mjs,cjs}'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'commonjs',

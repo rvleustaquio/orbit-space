@@ -89,9 +89,17 @@
           <label for="name">Nome</label>
           <input id="name" name="name" type="text" placeholder="ex: Gmail Pessoal" required />
         </div>
-        <div class="field">
+        <div class="field" id="team-id-field" hidden>
+          <label for="team-id">Team ID</label>
+          <div class="affix-row">
+            <span class="affix" id="team-id-prefix"></span>
+            <input id="team-id" name="teamId" type="text" placeholder="minha-empresa" autocomplete="off" />
+            <span class="affix" id="team-id-suffix"></span>
+          </div>
+        </div>
+        <div class="field" id="url-field">
           <label for="url">URL</label>
-          <input id="url" name="url" type="url" placeholder="https://…" required />
+          <input id="url" name="url" type="url" placeholder="https://…" />
         </div>
         <div class="field">
           <label for="color">Cor</label>
@@ -142,10 +150,55 @@
           <div>
             <label for="set-hibernate">Hibernar quando inativo</label>
             <p class="field-hint">
-              Desliga ao trocar de serviço. Sem isso, inicia com o app e fica quente por um tempo.
+              Descarrega após o tempo definido nas configurações do app. Não hiberna com mídia tocando.
             </p>
           </div>
           <input id="set-hibernate" name="hibernate" type="checkbox" />
+        </div>
+        <div class="field switch-field">
+          <div>
+            <label for="set-muted">Silenciar áudio</label>
+            <p class="field-hint">Muta o webview deste serviço.</p>
+          </div>
+          <input id="set-muted" name="muted" type="checkbox" />
+        </div>
+        <div class="field switch-field">
+          <div>
+            <label for="set-dark-mode">Modo escuro</label>
+            <p class="field-hint">Aplica filtro escuro neste serviço.</p>
+          </div>
+          <input id="set-dark-mode" name="darkMode" type="checkbox" />
+        </div>
+        <div class="field switch-field">
+          <div>
+            <label for="set-trap-links">Abrir links externos no navegador</label>
+            <p class="field-hint">Links fora do site abrem no browser do sistema.</p>
+          </div>
+          <input id="set-trap-links" name="trapLinks" type="checkbox" />
+        </div>
+        <div class="field switch-field">
+          <div>
+            <label for="set-proxy-enabled">Usar proxy</label>
+          </div>
+          <input id="set-proxy-enabled" name="proxyEnabled" type="checkbox" />
+        </div>
+        <div id="proxy-fields" hidden>
+          <div class="field">
+            <label for="set-proxy-host">Host do proxy</label>
+            <input id="set-proxy-host" name="proxyHost" type="text" placeholder="127.0.0.1" />
+          </div>
+          <div class="field">
+            <label for="set-proxy-port">Porta</label>
+            <input id="set-proxy-port" name="proxyPort" type="number" min="1" max="65535" placeholder="8080" />
+          </div>
+          <div class="field">
+            <label for="set-proxy-user">Usuário (opcional)</label>
+            <input id="set-proxy-user" name="proxyUser" type="text" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="set-proxy-password">Senha (opcional)</label>
+            <input id="set-proxy-password" name="proxyPassword" type="password" autocomplete="new-password" />
+          </div>
         </div>
         <div class="field switch-field">
           <div>
@@ -184,11 +237,61 @@
           </div>
           <input id="set-start-maximized" name="startMaximized" type="checkbox" />
         </div>
+        <div class="field">
+          <label for="set-hibernation-strategy">Hibernar serviços após</label>
+          <select id="set-hibernation-strategy" name="hibernationStrategy">
+            <option value="60">1 minuto</option>
+            <option value="300">5 minutos</option>
+            <option value="600">10 minutos</option>
+            <option value="1800">30 minutos</option>
+          </select>
+          <p class="field-hint">Só vale para serviços com “Hibernar quando inativo” ligado.</p>
+        </div>
+        <div class="field switch-field">
+          <div>
+            <label for="set-enable-tray">Ícone na bandeja</label>
+          </div>
+          <input id="set-enable-tray" name="enableTray" type="checkbox" />
+        </div>
+        <div class="field switch-field">
+          <div>
+            <label for="set-close-to-tray">Fechar para a bandeja</label>
+            <p class="field-hint">O X esconde a janela; saia pelo menu da bandeja.</p>
+          </div>
+          <input id="set-close-to-tray" name="closeToTray" type="checkbox" />
+        </div>
+        <div class="field switch-field">
+          <div>
+            <label for="set-minimize-to-tray">Minimizar para a bandeja</label>
+          </div>
+          <input id="set-minimize-to-tray" name="minimizeToTray" type="checkbox" />
+        </div>
         <footer class="modal-footer">
           <button type="button" class="ghost-btn" id="btn-cancel-app-settings">Cancelar</button>
           <button type="submit" class="primary-btn">Salvar</button>
         </footer>
       </form>
+    </dialog>
+
+    <dialog id="modal-quick-switch" class="modal">
+      <div class="modal-body">
+        <header class="modal-header">
+          <h2>Trocar serviço</h2>
+          <button type="button" class="icon-btn ghost" id="btn-close-quick-switch" aria-label="Fechar">
+            ×
+          </button>
+        </header>
+        <div class="field">
+          <label for="quick-switch-input" class="sr-only">Buscar</label>
+          <input
+            id="quick-switch-input"
+            type="search"
+            placeholder="Filtrar… (Ctrl+K)"
+            autocomplete="off"
+          />
+        </div>
+        <div id="quick-switch-list" class="quick-switch-list" role="listbox"></div>
+      </div>
     </dialog>
 
     <dialog id="modal-icons" class="modal modal-wide">

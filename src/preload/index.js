@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('orbit', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (payload) => ipcRenderer.invoke('settings:update', payload),
   listPresets: () => ipcRenderer.invoke('presets:list'),
+  listRecipeMeta: () => ipcRenderer.invoke('recipes:meta'),
   addService: (payload) => ipcRenderer.invoke('service:add', payload),
   detectBrowserImport: () => ipcRenderer.invoke('browser-import:detect'),
   removeService: (id) => ipcRenderer.invoke('service:remove', id),
@@ -36,6 +37,11 @@ contextBridge.exposeInMainWorld('orbit', {
     const handler = (_e, data) => cb(data);
     ipcRenderer.on('badges:updated', handler);
     return () => ipcRenderer.removeListener('badges:updated', handler);
+  },
+  onMediaUpdated: (cb) => {
+    const handler = (_e, payload) => cb(payload);
+    ipcRenderer.on('orbit:media-updated', handler);
+    return () => ipcRenderer.removeListener('orbit:media-updated', handler);
   },
   onOverlay: (cb) => {
     const handler = (_e, open) => cb(open);

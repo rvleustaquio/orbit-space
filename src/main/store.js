@@ -4,8 +4,15 @@ const { app } = require('electron');
 
 const DEFAULT_SPELLCHECK_LANGUAGES = ['pt-BR', 'en-US'];
 
+/** Allowed hibernation delays (seconds). */
+const HIBERNATION_STRATEGIES = [60, 300, 600, 1800];
+
 const DEFAULT_SETTINGS = {
   startMaximized: false,
+  hibernationStrategy: 300,
+  enableTray: true,
+  closeToTray: true,
+  minimizeToTray: false,
 };
 
 const DEFAULT_CONFIG = {
@@ -15,10 +22,20 @@ const DEFAULT_CONFIG = {
   split: null,
 };
 
+function normalizeHibernationStrategy(value) {
+  const n = Number(value);
+  if (HIBERNATION_STRATEGIES.includes(n)) return n;
+  return DEFAULT_SETTINGS.hibernationStrategy;
+}
+
 function normalizeSettings(settings) {
   const src = settings && typeof settings === 'object' ? settings : {};
   return {
     startMaximized: Boolean(src.startMaximized),
+    hibernationStrategy: normalizeHibernationStrategy(src.hibernationStrategy),
+    enableTray: src.enableTray !== false,
+    closeToTray: src.closeToTray !== false,
+    minimizeToTray: Boolean(src.minimizeToTray),
   };
 }
 
@@ -39,6 +56,12 @@ function normalizeSplit(split, services = []) {
   return { leftId, rightId, ratio: clampRatio(split.ratio) };
 }
 
+function normalizeProxyPort(port) {
+  const n = Number(port);
+  if (!Number.isFinite(n) || n <= 0 || n > 65535) return 0;
+  return Math.floor(n);
+}
+
 function normalizeService(service) {
   if (!service || typeof service !== 'object') return service;
   const langs = Array.isArray(service.spellcheckLanguages)
@@ -53,6 +76,14 @@ function normalizeService(service) {
     // Always embedded in Orbit (Electron cannot share Brave/Chrome user-data-dir live).
     isolateProfile: true,
     hibernate: Boolean(service.hibernate),
+    muted: Boolean(service.muted),
+    darkMode: Boolean(service.darkMode),
+    trapLinks: service.trapLinks !== false,
+    proxyEnabled: Boolean(service.proxyEnabled),
+    proxyHost: typeof service.proxyHost === 'string' ? service.proxyHost.trim() : '',
+    proxyPort: normalizeProxyPort(service.proxyPort),
+    proxyUser: typeof service.proxyUser === 'string' ? service.proxyUser.trim() : '',
+    proxyPassword: typeof service.proxyPassword === 'string' ? service.proxyPassword : '',
     spellcheck: service.spellcheck !== false,
     spellcheckLanguages: langs.length ? langs : [...DEFAULT_SPELLCHECK_LANGUAGES],
     iconId,
@@ -105,4 +136,5 @@ module.exports = {
   DEFAULT_CONFIG,
   DEFAULT_SETTINGS,
   DEFAULT_SPELLCHECK_LANGUAGES,
+  HIBERNATION_STRATEGIES,
 };

@@ -84,10 +84,40 @@ function applySpellcheck(service) {
   }
 }
 
+async function applyProxy(service) {
+  const ses = getSession(service.id);
+  try {
+    if (!service.proxyEnabled || !service.proxyHost) {
+      await ses.setProxy({ mode: 'direct' });
+      return;
+    }
+    const host = String(service.proxyHost).trim();
+    const port = Number(service.proxyPort) || 0;
+    if (!host || !port) {
+      await ses.setProxy({ mode: 'direct' });
+      return;
+    }
+    const auth =
+      service.proxyUser && service.proxyPassword
+        ? `${encodeURIComponent(service.proxyUser)}:${encodeURIComponent(service.proxyPassword)}@`
+        : service.proxyUser
+          ? `${encodeURIComponent(service.proxyUser)}@`
+          : '';
+    const proxyRules = `http=${auth}${host}:${port};https=${auth}${host}:${port}`;
+    await ses.setProxy({
+      proxyRules,
+      proxyBypassRules: '<local>',
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
 function prepareServiceSession(service) {
   setupPermissions(service.id);
   registerGuestPreload(service.id);
   applySpellcheck(service);
+  applyProxy(service).catch(() => {});
 }
 
 function prepareAll(services) {
@@ -125,4 +155,5 @@ module.exports = {
   flushAll,
   listSpellcheckLanguages,
   applySpellcheck,
+  applyProxy,
 };

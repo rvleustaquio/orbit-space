@@ -1,9 +1,8 @@
 const $ = (sel) => document.querySelector(sel);
 
-/** Unload only when hibernate is enabled (5 min grace so quick switches don't reload). */
-const HARD_HIBERNATE_MS = 5 * 60 * 1000;
 const MAINTENANCE_MS = 15 * 1000;
 const BADGE_POLL_MS = 2 * 1000;
+const DEFAULT_HIBERNATE_MS = 5 * 60 * 1000;
 const HIBERNATE_ICON = `<svg width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M5.6 1.2A3.2 3.2 0 1 0 6.8 5.2 2.4 2.4 0 0 1 5.6 1.2Z" fill="currentColor"/></svg>`;
 const PREFERRED_LANGS = new Set(['pt-BR', 'en-US']);
 
@@ -19,6 +18,11 @@ const els = {
   preset: $('#preset'),
   name: $('#name'),
   url: $('#url'),
+  urlField: $('#url-field'),
+  teamIdField: $('#team-id-field'),
+  teamId: $('#team-id'),
+  teamIdPrefix: $('#team-id-prefix'),
+  teamIdSuffix: $('#team-id-suffix'),
   color: $('#color'),
   btnClose: $('#btn-close-modal'),
   btnCancel: $('#btn-cancel'),
@@ -38,6 +42,15 @@ const els = {
   btnCloseIcons: $('#btn-close-icons'),
   btnDoneIcons: $('#btn-done-icons'),
   setHibernate: $('#set-hibernate'),
+  setMuted: $('#set-muted'),
+  setDarkMode: $('#set-dark-mode'),
+  setTrapLinks: $('#set-trap-links'),
+  setProxyEnabled: $('#set-proxy-enabled'),
+  proxyFields: $('#proxy-fields'),
+  setProxyHost: $('#set-proxy-host'),
+  setProxyPort: $('#set-proxy-port'),
+  setProxyUser: $('#set-proxy-user'),
+  setProxyPassword: $('#set-proxy-password'),
   setSpellcheck: $('#set-spellcheck'),
   spellLangs: $('#spellcheck-langs'),
   spellLangsField: $('#spellcheck-langs-field'),
@@ -47,11 +60,26 @@ const els = {
   modalAppSettings: $('#modal-app-settings'),
   formAppSettings: $('#form-app-settings'),
   setStartMaximized: $('#set-start-maximized'),
+  setHibernationStrategy: $('#set-hibernation-strategy'),
+  setEnableTray: $('#set-enable-tray'),
+  setCloseToTray: $('#set-close-to-tray'),
+  setMinimizeToTray: $('#set-minimize-to-tray'),
   btnCloseAppSettings: $('#btn-close-app-settings'),
   btnCancelAppSettings: $('#btn-cancel-app-settings'),
+  modalQuickSwitch: $('#modal-quick-switch'),
+  quickSwitchInput: $('#quick-switch-input'),
+  quickSwitchList: $('#quick-switch-list'),
+  btnCloseQuickSwitch: $('#btn-close-quick-switch'),
 };
 
-let state = { services: [], activeServiceId: null, badges: {}, split: null };
+let state = {
+  services: [],
+  activeServiceId: null,
+  badges: {},
+  split: null,
+  settings: { hibernationStrategy: 300 },
+  recipeBadgeIds: new Set(),
+};
 let presets = [];
 let settingsServiceId = null;
 let settingsIconId = '';
@@ -59,9 +87,22 @@ let availableLanguages = [];
 let overlayCount = 0;
 const svgCache = new Map();
 const lastUsedAt = new Map();
+/** @type {Map<string, boolean>} */
+const mediaPlaying = new Map();
 let iconSearchTimer = null;
 let iconSearchSeq = 0;
 let resizingSplit = false;
+let quickSwitchIndex = 0;
+
+function hibernateAfterMs() {
+  const sec = Number(state.settings?.hibernationStrategy);
+  if (Number.isFinite(sec) && sec > 0) return sec * 1000;
+  return DEFAULT_HIBERNATE_MS;
+}
+
+function serviceHasRecipeBadge(service) {
+  return Boolean(service?.presetId && state.recipeBadgeIds.has(service.presetId));
+}
 
 /** WhatsApp/Gmail-style unread from document title — strip bidi marks that break ^\(N\). */
 function unreadFromTitle(title) {
@@ -78,6 +119,8 @@ function unreadFromTitle(title) {
 
 function applyTitleBadge(serviceId, title) {
   if (!serviceId) return;
+  const service = state.services.find((s) => s.id === serviceId);
+  if (serviceHasRecipeBadge(service)) return;
   setBadgeCount(serviceId, unreadFromTitle(title));
 }
 
@@ -176,9 +219,10 @@ function shouldKeepLoaded(service, now = Date.now()) {
   if (isServiceInUse(service.id)) return true;
   // Already mounted: keep warm (unless hibernate grace expired). Never pre-create unused services.
   if (!getWebview(service.id)) return false;
+  if (mediaPlaying.get(service.id)) return true;
   if (!service.hibernate) return true;
   const last = lastUsedAt.get(service.id) || service.createdAt || now;
-  return now - last < HARD_HIBERNATE_MS;
+  return now - last < hibernateAfterMs();
 }
 
 function createWebview(service) {
@@ -204,18 +248,37 @@ function createWebview(service) {
   webview.addEventListener('page-title-updated', (e) => {
     syncBadgeFromWebview(e.title);
   });
-  webview.addEventListener('did-finish-load', () => syncBadgeFromWebview());
-  webview.addEventListener('dom-ready', () => syncBadgeFromWebview());
+  webview.addEventListener('did-finish-load', () => {
+    syncBadgeFromWebview();
+    applyWebviewMute(webview, service);
+  });
+  webview.addEventListener('dom-ready', () => {
+    syncBadgeFromWebview();
+    applyWebviewMute(webview, service);
+  });
 
   // External links: handled in main via setWindowOpenHandler + will-navigate.
 
   els.viewsRoot.appendChild(webview);
   if (els.splitDivider) els.viewsRoot.appendChild(els.splitDivider);
+  applyWebviewMute(webview, service);
   return webview;
+}
+
+function applyWebviewMute(webview, service) {
+  if (!webview) return;
+  try {
+    if (typeof webview.setAudioMuted === 'function') {
+      webview.setAudioMuted(Boolean(service?.muted));
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 function destroyWebview(serviceId) {
   if (isServiceInUse(serviceId)) return;
+  if (mediaPlaying.get(serviceId)) return;
   getWebview(serviceId)?.remove();
 }
 
@@ -331,11 +394,13 @@ function updateSplitFocus(activeId) {
 
 function runMaintenance() {
   const now = Date.now();
+  const limit = hibernateAfterMs();
   for (const service of state.services) {
     if (!service.hibernate) continue;
     if (isServiceInUse(service.id)) continue;
+    if (mediaPlaying.get(service.id)) continue;
     const last = lastUsedAt.get(service.id) || service.createdAt || now;
-    if (now - last >= HARD_HIBERNATE_MS && getWebview(service.id)) {
+    if (now - last >= limit && getWebview(service.id)) {
       destroyWebview(service.id);
     }
   }
@@ -496,6 +561,8 @@ function applyState(next) {
   const nextServices = next.services || [];
   const nextSplit = next.split || null;
   const nextActive = next.activeServiceId ?? null;
+  const nextSettings = next.settings || prev.settings || { hibernationStrategy: 300 };
+  const nextRecipeIds = new Set(next.recipeBadgeIds || [...prev.recipeBadgeIds]);
   const servicesSame =
     prev.services.length === nextServices.length &&
     prev.services.every((s, i) => {
@@ -506,7 +573,9 @@ function applyState(next) {
         s.name === n.name &&
         s.color === n.color &&
         s.iconId === n.iconId &&
-        s.hibernate === n.hibernate
+        s.hibernate === n.hibernate &&
+        s.muted === n.muted &&
+        s.darkMode === n.darkMode
       );
     });
   const splitSame = sameSplit(prev.split, nextSplit);
@@ -529,7 +598,13 @@ function applyState(next) {
     // Badges come from page titles / badges:updated — don't let config broadcasts wipe them.
     badges: prev.services.length === 0 ? { ...(next.badges || {}) } : { ...(prev.badges || {}) },
     split: nextSplit,
+    settings: nextSettings,
+    recipeBadgeIds: nextRecipeIds,
   };
+
+  for (const service of nextServices) {
+    applyWebviewMute(getWebview(service.id), service);
+  }
 
   if (onlyFocusChanged) {
     updateSplitFocus(nextActive);
@@ -640,10 +715,30 @@ async function loadPresets() {
 function syncPresetFields() {
   const p = presets.find((x) => x.id === els.preset.value);
   if (!p) return;
-  if (p.id !== 'custom') {
+  const needsTeam = Boolean(p.hasTeamId);
+  const needsUrl = Boolean(p.hasCustomUrl) || p.id === 'custom' || (!p.url && !needsTeam);
+  if (els.teamIdField) els.teamIdField.hidden = !needsTeam;
+  if (els.urlField) els.urlField.hidden = needsTeam && !needsUrl;
+  if (els.url) {
+    els.url.required = needsUrl || (!needsTeam && !p.url);
+    if (!needsUrl && p.url) els.url.value = p.url;
+  }
+  if (needsTeam) {
+    if (els.teamIdPrefix) els.teamIdPrefix.textContent = p.urlInputPrefix || '';
+    if (els.teamIdSuffix) els.teamIdSuffix.textContent = p.urlInputSuffix || '';
+    if (els.teamId) els.teamId.required = true;
+  } else if (els.teamId) {
+    els.teamId.required = false;
+    els.teamId.value = '';
+  }
+  if (p.id !== 'custom' && !needsTeam && !p.hasCustomUrl) {
     els.name.value = p.name;
-    els.url.value = p.url;
+    els.url.value = p.url || '';
     els.color.value = p.color || '#6B7280';
+  } else if (p.id !== 'custom') {
+    els.name.value = p.name;
+    els.color.value = p.color || '#6B7280';
+    if (p.hasCustomUrl && !els.url.value) els.url.value = '';
   } else if (!els.url.value) {
     els.name.value = '';
     els.url.value = '';
@@ -765,6 +860,10 @@ function renderLangList(selected) {
   }
 }
 
+function syncProxyFieldsVisibility() {
+  if (els.proxyFields) els.proxyFields.hidden = !els.setProxyEnabled?.checked;
+}
+
 async function openSettings(serviceId) {
   const svc = state.services.find((s) => s.id === serviceId);
   if (!svc) return;
@@ -773,6 +872,15 @@ async function openSettings(serviceId) {
   els.setName.value = svc.name || '';
   els.setColor.value = svc.color || '#6B7280';
   els.setHibernate.checked = Boolean(svc.hibernate);
+  if (els.setMuted) els.setMuted.checked = Boolean(svc.muted);
+  if (els.setDarkMode) els.setDarkMode.checked = Boolean(svc.darkMode);
+  if (els.setTrapLinks) els.setTrapLinks.checked = svc.trapLinks !== false;
+  if (els.setProxyEnabled) els.setProxyEnabled.checked = Boolean(svc.proxyEnabled);
+  if (els.setProxyHost) els.setProxyHost.value = svc.proxyHost || '';
+  if (els.setProxyPort) els.setProxyPort.value = svc.proxyPort || '';
+  if (els.setProxyUser) els.setProxyUser.value = svc.proxyUser || '';
+  if (els.setProxyPassword) els.setProxyPassword.value = svc.proxyPassword || '';
+  syncProxyFieldsVisibility();
   els.setSpellcheck.checked = svc.spellcheck !== false;
   await updateSettingsPreview();
   if (!availableLanguages.length) {
@@ -799,8 +907,129 @@ els.modalSettings.addEventListener('close', () => {
 async function openAppSettings() {
   const settings = await window.orbit.getSettings();
   els.setStartMaximized.checked = Boolean(settings?.startMaximized);
+  if (els.setHibernationStrategy) {
+    els.setHibernationStrategy.value = String(settings?.hibernationStrategy || 300);
+  }
+  if (els.setEnableTray) els.setEnableTray.checked = settings?.enableTray !== false;
+  if (els.setCloseToTray) els.setCloseToTray.checked = settings?.closeToTray !== false;
+  if (els.setMinimizeToTray) els.setMinimizeToTray.checked = Boolean(settings?.minimizeToTray);
   pushOverlay();
   els.modalAppSettings.showModal();
+}
+
+function closeQuickSwitch() {
+  if (els.modalQuickSwitch?.open) els.modalQuickSwitch.close();
+}
+
+function renderQuickSwitchList(filter = '') {
+  if (!els.quickSwitchList) return;
+  const q = String(filter || '')
+    .trim()
+    .toLowerCase();
+  const items = state.services.filter((s) => !q || String(s.name || '').toLowerCase().includes(q));
+  els.quickSwitchList.innerHTML = '';
+  quickSwitchIndex = Math.min(quickSwitchIndex, Math.max(0, items.length - 1));
+  items.forEach((svc, i) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'quick-switch-item' + (i === quickSwitchIndex ? ' is-active' : '');
+    btn.setAttribute('role', 'option');
+    btn.dataset.id = svc.id;
+    btn.innerHTML =
+      `<span class="quick-switch-dot" style="color:${svc.color || '#6B7280'}">${initials(svc.name)}</span>` +
+      `<span class="quick-switch-name">${svc.name}</span>` +
+      (state.activeServiceId === svc.id ? '<span class="quick-switch-current">ativo</span>' : '');
+    btn.addEventListener('click', () => {
+      selectServiceById(svc.id);
+      closeQuickSwitch();
+    });
+    els.quickSwitchList.appendChild(btn);
+  });
+}
+
+function openQuickSwitch() {
+  if (!state.services.length) return;
+  quickSwitchIndex = Math.max(
+    0,
+    state.services.findIndex((s) => s.id === state.activeServiceId)
+  );
+  if (els.quickSwitchInput) els.quickSwitchInput.value = '';
+  renderQuickSwitchList('');
+  if (!els.modalQuickSwitch.open) {
+    pushOverlay();
+    els.modalQuickSwitch.showModal();
+  }
+  els.quickSwitchInput?.focus();
+}
+
+function selectServiceById(serviceId) {
+  if (!serviceId) return;
+  touch(serviceId);
+  if (isInSplit(serviceId)) {
+    state.activeServiceId = serviceId;
+    updateSplitFocus(serviceId);
+  }
+  window.orbit.selectService(serviceId).catch((err) => {
+    alert(err?.message || 'Falha ao abrir serviço');
+  });
+}
+
+function cycleService(delta) {
+  const list = state.services;
+  if (!list.length) return;
+  const idx = list.findIndex((s) => s.id === state.activeServiceId);
+  const next = list[(Math.max(0, idx) + delta + list.length) % list.length];
+  if (next) selectServiceById(next.id);
+}
+
+function setupShortcuts() {
+  window.addEventListener('keydown', (e) => {
+    const meta = e.ctrlKey || e.metaKey;
+    if (!meta) return;
+    if (e.key === 'k' || e.key === 'K') {
+      e.preventDefault();
+      if (els.modalQuickSwitch?.open) closeQuickSwitch();
+      else openQuickSwitch();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const tag = (e.target && e.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (document.body.classList.contains('is-overlay') && !els.modalQuickSwitch?.open) return;
+      e.preventDefault();
+      cycleService(e.shiftKey ? -1 : 1);
+    }
+  });
+
+  els.quickSwitchInput?.addEventListener('input', () => {
+    quickSwitchIndex = 0;
+    renderQuickSwitchList(els.quickSwitchInput.value);
+  });
+
+  els.quickSwitchInput?.addEventListener('keydown', (e) => {
+    const items = [...(els.quickSwitchList?.querySelectorAll('.quick-switch-item') || [])];
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      quickSwitchIndex = Math.min(items.length - 1, quickSwitchIndex + 1);
+      renderQuickSwitchList(els.quickSwitchInput.value);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      quickSwitchIndex = Math.max(0, quickSwitchIndex - 1);
+      renderQuickSwitchList(els.quickSwitchInput.value);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const btn = items[quickSwitchIndex];
+      if (btn?.dataset.id) {
+        selectServiceById(btn.dataset.id);
+        closeQuickSwitch();
+      }
+    } else if (e.key === 'Escape') {
+      closeQuickSwitch();
+    }
+  });
+
+  els.btnCloseQuickSwitch?.addEventListener('click', closeQuickSwitch);
+  els.modalQuickSwitch?.addEventListener('close', () => popOverlay());
 }
 
 function closeAppSettings() {
@@ -815,11 +1044,20 @@ async function init() {
   const config = await window.orbit.getConfig();
   applyState(config);
   setupSplitDivider();
+  setupShortcuts();
   setInterval(runMaintenance, MAINTENANCE_MS);
   setInterval(pollWebviewBadges, BADGE_POLL_MS);
 
   window.orbit.onConfigUpdated(applyState);
   window.orbit.onBadgesUpdated(applyBadges);
+  window.orbit.onMediaUpdated?.(({ serviceId, playing }) => {
+    if (!serviceId) return;
+    mediaPlaying.set(serviceId, Boolean(playing));
+    if (playing) touch(serviceId);
+  });
+  window.orbit.onSettingsUpdated((next) => {
+    state.settings = { ...state.settings, ...(next || {}) };
+  });
   window.orbit.onNotificationOpen((serviceId) => {
     if (!serviceId) return;
     touch(serviceId);
@@ -843,6 +1081,7 @@ async function init() {
   els.setSpellcheck.addEventListener('change', () => {
     els.spellLangsField.hidden = !els.setSpellcheck.checked;
   });
+  els.setProxyEnabled?.addEventListener('change', syncProxyFieldsVisibility);
   els.setIconPreview.addEventListener('click', () => openIconPicker().catch(() => {}));
   els.btnCloseIcons.addEventListener('click', closeIconPicker);
   els.btnDoneIcons.addEventListener('click', closeIconPicker);
@@ -865,6 +1104,7 @@ async function init() {
         presetId: els.preset.value,
         name: els.name.value.trim(),
         url: els.url.value.trim(),
+        teamId: els.teamId?.value?.trim() || '',
         color: els.color.value,
         importBrowserSession: Boolean(els.importBrowserSession?.checked),
       });
@@ -896,6 +1136,14 @@ async function init() {
         color: els.setColor.value,
         iconId: settingsIconId || '',
         hibernate: els.setHibernate.checked,
+        muted: Boolean(els.setMuted?.checked),
+        darkMode: Boolean(els.setDarkMode?.checked),
+        trapLinks: Boolean(els.setTrapLinks?.checked),
+        proxyEnabled: Boolean(els.setProxyEnabled?.checked),
+        proxyHost: els.setProxyHost?.value || '',
+        proxyPort: Number(els.setProxyPort?.value) || 0,
+        proxyUser: els.setProxyUser?.value || '',
+        proxyPassword: els.setProxyPassword?.value || '',
         spellcheck: els.setSpellcheck.checked,
         spellcheckLanguages: langs.length ? langs : ['pt-BR', 'en-US'],
       });
@@ -908,9 +1156,14 @@ async function init() {
   els.formAppSettings.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      await window.orbit.updateSettings({
+      const next = await window.orbit.updateSettings({
         startMaximized: els.setStartMaximized.checked,
+        hibernationStrategy: Number(els.setHibernationStrategy?.value) || 300,
+        enableTray: Boolean(els.setEnableTray?.checked),
+        closeToTray: Boolean(els.setCloseToTray?.checked),
+        minimizeToTray: Boolean(els.setMinimizeToTray?.checked),
       });
+      state.settings = { ...state.settings, ...(next || {}) };
       closeAppSettings();
     } catch (err) {
       alert(err?.message || 'Falha ao salvar');

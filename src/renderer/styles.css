@@ -518,6 +518,8 @@ body.is-overlay .split-divider {
 .field input[type='text'],
 .field input[type='url'],
 .field input[type='search'],
+.field input[type='number'],
+.field input[type='password'],
 .field select {
   appearance: none;
   border: 1px solid var(--border);
@@ -715,4 +717,90 @@ body.is-overlay .split-divider {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 6px;
+}
+
+.affix-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.affix-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.affix {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+.quick-switch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.quick-switch-item {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--font);
+  font-size: 14px;
+}
+
+.quick-switch-item:hover,
+.quick-switch-item.is-active {
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+
+.quick-switch-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  font-size: 11px;
+  background: color-mix(in srgb, currentColor 18%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 55%, transparent);
+  flex-shrink: 0;
+}
+
+.quick-switch-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quick-switch-current {
+  font-size: 11px;
+  color: var(--accent);
+  font-family: var(--mono);
 }

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, nativeTheme, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, nativeTheme, shell, webContents } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
@@ -10,10 +10,12 @@ const {
   normalizeSplit,
   clampRatio,
 } = require('./store');
-const { PRESETS, chromeUserAgent } = require('./presets');
+const { PRESETS, chromeUserAgent, resolvePresetUrl } = require('./presets');
 const sessions = require('./sessions');
 const { searchIcons, fetchIconsSvg } = require('./icons');
 const { detectBrowserImport, importCookiesForUrl } = require('./browser-import');
+const { getRecipe, getDarkModeCss, listRecipeMeta } = require('../recipes');
+const { createOrUpdateTray, destroyTray, updateTrayTooltip } = require('./tray');
 
 /** Stable folder (not the display name) so renames do not orphan sessions. */
 function ensureUserData() {
@@ -45,6 +47,11 @@ let mainWindow = null;
 let config = null;
 /** @type {Record<string, number>} */
 let badges = {};
+/** Presets that report DOM badges — title fallback skipped for these. */
+const recipeBadgeIds = new Set();
+/** @type {Set<string>} service ids with recipe-sourced badge */
+const recipeBadgeSources = new Set();
+let quitting = false;
 
 function isHttpUrl(url) {
   try {
@@ -76,8 +83,19 @@ function openInDefaultBrowser(url) {
   shell.openExternal(url);
 }
 
+function serviceForWebContents(contents) {
+  const partition = contents?.session?.partition || '';
+  const serviceId = sessions.serviceIdFromPartition(partition);
+  if (!serviceId || !config) return null;
+  return config.services.find((s) => s.id === serviceId) || null;
+}
+
 function attachWebviewLinkHandlers(contents) {
   contents.setWindowOpenHandler(({ url }) => {
+    const service = serviceForWebContents(contents);
+    if (service && service.trapLinks === false) {
+      return { action: 'allow' };
+    }
     openInDefaultBrowser(url);
     return { action: 'deny' };
   });
@@ -86,6 +104,8 @@ function attachWebviewLinkHandlers(contents) {
     const current = contents.getURL();
     if (!current || current === 'about:blank') return;
     if (isSameSite(current, url)) return;
+    const service = serviceForWebContents(contents);
+    if (service && service.trapLinks === false) return;
     event.preventDefault();
     openInDefaultBrowser(url);
   });
@@ -104,6 +124,46 @@ function focusMainWindow() {
     mainWindow.moveTop();
   } catch {
     /* ignore */
+  }
+}
+
+function badgeTotal() {
+  return Object.values(badges).reduce((sum, n) => sum + (Number(n) || 0), 0);
+}
+
+function refreshTray() {
+  createOrUpdateTray({
+    getSettings: () => normalizeSettings(config?.settings),
+    getConfig: () => ({
+      services: config?.services || [],
+      activeServiceId: config?.activeServiceId || null,
+    }),
+    getBadgeTotal: badgeTotal,
+    focusWindow: focusMainWindow,
+    selectService: (id) => {
+      if (!config?.services?.some((s) => s.id === id)) return;
+      if (config.activeServiceId === id) return;
+      config.activeServiceId = id;
+      persist();
+      broadcast();
+    },
+    quitApp: () => {
+      quitting = true;
+      app.quit();
+    },
+  });
+}
+
+function notifyGuestSettings(serviceId) {
+  for (const wc of webContents.getAllWebContents()) {
+    try {
+      if (wc.isDestroyed() || wc.getType?.() !== 'webview') continue;
+      const sid = sessions.serviceIdFromPartition(wc.session?.partition || '');
+      if (serviceId && sid !== serviceId) continue;
+      wc.send('orbit:guest-settings');
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -131,6 +191,22 @@ function createWindow() {
   }
 
   mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
+
+  mainWindow.on('close', (e) => {
+    if (quitting) return;
+    if (config?.settings?.closeToTray !== false && config?.settings?.enableTray !== false) {
+      e.preventDefault();
+      mainWindow.hide();
+    }
+  });
+
+  mainWindow.on('minimize', (e) => {
+    if (config?.settings?.minimizeToTray && config?.settings?.enableTray !== false) {
+      e.preventDefault();
+      mainWindow.hide();
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -141,12 +217,13 @@ function persist() {
 }
 
 function applyDockBadge() {
-  const total = Object.values(badges).reduce((sum, n) => sum + (Number(n) || 0), 0);
+  const total = badgeTotal();
   try {
     app.setBadgeCount(total);
   } catch {
     /* linux */
   }
+  updateTrayTooltip(total);
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.setTitle(total > 0 ? `Orbit Space (${total})` : 'Orbit Space');
   }
@@ -159,6 +236,7 @@ function publicConfig() {
     badges,
     settings: normalizeSettings(config.settings),
     split: normalizeSplit(config.split, config.services),
+    recipeBadgeIds: [...recipeBadgeIds],
   };
 }
 
@@ -166,6 +244,7 @@ function broadcast() {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('config:updated', publicConfig());
   }
+  refreshTray();
 }
 
 function clearSplit() {
@@ -183,6 +262,18 @@ function setSplitWith(serviceId) {
   return config.split;
 }
 
+function setBadgeForService(serviceId, count, fromRecipe) {
+  const n = Math.max(0, Number(count) || 0);
+  if (fromRecipe) recipeBadgeSources.add(serviceId);
+  else if (recipeBadgeSources.has(serviceId)) return;
+  if ((badges[serviceId] || 0) === n) return;
+  badges = { ...badges, [serviceId]: n };
+  applyDockBadge();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('badges:updated', badges);
+  }
+}
+
 function registerIpc() {
   ipcMain.handle('config:get', () => publicConfig());
 
@@ -198,18 +289,58 @@ function registerIpc() {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('settings:updated', next);
     }
+    refreshTray();
+    if (!next.enableTray) destroyTray();
     return next;
   });
 
-  ipcMain.handle('presets:list', () => PRESETS);
+  ipcMain.handle('presets:list', () =>
+    PRESETS.map((p) => ({
+      id: p.id,
+      name: p.name,
+      url: p.url,
+      color: p.color,
+      hasTeamId: Boolean(p.hasTeamId),
+      hasCustomUrl: Boolean(p.hasCustomUrl),
+      urlTemplate: p.urlTemplate || '',
+      urlInputPrefix: p.urlInputPrefix || '',
+      urlInputSuffix: p.urlInputSuffix || '',
+    }))
+  );
+
+  ipcMain.handle('recipes:meta', () => listRecipeMeta());
 
   ipcMain.handle('badges:set', (_e, next) => {
-    badges = next && typeof next === 'object' ? { ...next } : {};
+    const incoming = next && typeof next === 'object' ? next : {};
+    const merged = { ...badges };
+    for (const [id, count] of Object.entries(incoming)) {
+      if (recipeBadgeSources.has(id)) continue;
+      merged[id] = Math.max(0, Number(count) || 0);
+    }
+    badges = merged;
     applyDockBadge();
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('badges:updated', badges);
     }
     return true;
+  });
+
+  ipcMain.handle('orbit:guest-config', (event) => {
+    const partition = event.sender?.session?.partition || '';
+    const serviceId = sessions.serviceIdFromPartition(partition);
+    const service = config?.services?.find((s) => s.id === serviceId);
+    if (!service) {
+      return { presetId: '', darkMode: false, badgeCode: '', darkModeCss: '' };
+    }
+    const recipe = getRecipe(service.presetId);
+    return {
+      presetId: service.presetId || '',
+      darkMode: Boolean(service.darkMode),
+      muted: Boolean(service.muted),
+      trapLinks: service.trapLinks !== false,
+      badgeCode: recipe?.getBadgeCode || '',
+      darkModeCss: getDarkModeCss(service.presetId),
+    };
   });
 
   ipcMain.handle('spellcheck:languages', () => sessions.listSpellcheckLanguages());
@@ -220,16 +351,20 @@ function registerIpc() {
     const preset =
       PRESETS.find((p) => p.id === payload.presetId) || PRESETS.find((p) => p.id === 'custom');
     const id = randomUUID();
+    const url = resolvePresetUrl(preset, payload);
     const service = normalizeService({
       id,
       name: (payload.name || preset.name || 'Service').trim(),
-      url: (payload.url || preset.url || '').trim(),
+      url,
       color: payload.color || preset.color || '#6B7280',
       presetId: payload.presetId || 'custom',
       userAgent: preset.userAgent || null,
       createdAt: Date.now(),
       isolateProfile: true,
       hibernate: false,
+      muted: false,
+      darkMode: false,
+      trapLinks: true,
       spellcheck: true,
       spellcheckLanguages: ['pt-BR', 'en-US'],
       iconId: '',
@@ -237,7 +372,6 @@ function registerIpc() {
 
     if (!service.url) throw new Error('URL is required');
     try {
-      // Validate URL shape (constructor throws on invalid input).
       new URL(service.url);
     } catch {
       throw new Error('Invalid URL');
@@ -251,9 +385,9 @@ function registerIpc() {
     }
 
     config.services.push(service);
+    // Focus the new service without clearing split — same as selecting a third
+    // service: split stays mounted; only "Sair do split" clears it.
     config.activeServiceId = id;
-    // New embedded service replaces split focus (same as selecting a third service).
-    if (normalizeSplit(config.split, config.services)) clearSplit();
     persist();
     broadcast();
     return { service, browserImport };
@@ -264,6 +398,7 @@ function registerIpc() {
     if (idx === -1) return false;
     config.services.splice(idx, 1);
     delete badges[serviceId];
+    recipeBadgeSources.delete(serviceId);
     applyDockBadge();
     if (config.split && (config.split.leftId === serviceId || config.split.rightId === serviceId)) {
       const other = config.split.leftId === serviceId ? config.split.rightId : config.split.leftId;
@@ -317,7 +452,7 @@ function registerIpc() {
     return config.split;
   });
 
-  ipcMain.handle('service:update-settings', (_e, payload) => {
+  ipcMain.handle('service:update-settings', async (_e, payload) => {
     const service = config.services.find((s) => s.id === payload.id);
     if (!service) return null;
     if (typeof payload.name === 'string' && payload.name.trim()) {
@@ -328,6 +463,14 @@ function registerIpc() {
     }
     if (typeof payload.iconId === 'string') service.iconId = payload.iconId.trim();
     if (typeof payload.hibernate === 'boolean') service.hibernate = payload.hibernate;
+    if (typeof payload.muted === 'boolean') service.muted = payload.muted;
+    if (typeof payload.darkMode === 'boolean') service.darkMode = payload.darkMode;
+    if (typeof payload.trapLinks === 'boolean') service.trapLinks = payload.trapLinks;
+    if (typeof payload.proxyEnabled === 'boolean') service.proxyEnabled = payload.proxyEnabled;
+    if (typeof payload.proxyHost === 'string') service.proxyHost = payload.proxyHost.trim();
+    if (payload.proxyPort !== undefined) service.proxyPort = payload.proxyPort;
+    if (typeof payload.proxyUser === 'string') service.proxyUser = payload.proxyUser.trim();
+    if (typeof payload.proxyPassword === 'string') service.proxyPassword = payload.proxyPassword;
     if (typeof payload.spellcheck === 'boolean') service.spellcheck = payload.spellcheck;
     if (Array.isArray(payload.spellcheckLanguages)) {
       service.spellcheckLanguages = payload.spellcheckLanguages.filter(
@@ -337,6 +480,8 @@ function registerIpc() {
     Object.assign(service, normalizeService(service));
     persist();
     sessions.applySpellcheck(service);
+    await sessions.applyProxy(service);
+    notifyGuestSettings(service.id);
     broadcast();
     return service;
   });
@@ -432,6 +577,13 @@ function refreshServiceUserAgents() {
   if (changed) persist();
 }
 
+function refreshRecipeBadgeIds() {
+  recipeBadgeIds.clear();
+  for (const meta of listRecipeMeta()) {
+    if (meta.hasBadge) recipeBadgeIds.add(meta.id);
+  }
+}
+
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() === 'webview') {
     attachWebviewLinkHandlers(contents);
@@ -454,6 +606,25 @@ ipcMain.on('orbit:notification-click', (event) => {
   }
 });
 
+ipcMain.on('orbit:badge', (event, payload) => {
+  const partition = event.sender?.session?.partition || '';
+  const serviceId = sessions.serviceIdFromPartition(partition);
+  if (!serviceId) return;
+  const direct = Math.max(0, Number(payload?.direct) || 0);
+  const indirect = Math.max(0, Number(payload?.indirect) || 0);
+  setBadgeForService(serviceId, direct + indirect, true);
+});
+
+ipcMain.on('orbit:media', (event, payload) => {
+  const partition = event.sender?.session?.partition || '';
+  const serviceId = sessions.serviceIdFromPartition(partition);
+  if (!serviceId || !mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('orbit:media-updated', {
+    serviceId,
+    playing: Boolean(payload?.playing),
+  });
+});
+
 app.whenReady().then(() => {
   if (process.platform === 'win32') {
     app.setAppUserModelId('app.orbitspace.desktop');
@@ -461,17 +632,21 @@ app.whenReady().then(() => {
   nativeTheme.themeSource = 'dark';
   config = loadConfig();
   refreshServiceUserAgents();
+  refreshRecipeBadgeIds();
   sessions.prepareAll(config.services);
   registerIpc();
   createWindow();
+  refreshTray();
 });
 
 app.on('before-quit', () => {
+  quitting = true;
   try {
     sessions.flushAll(config?.services);
   } catch {
     /* ignore */
   }
+  destroyTray();
 });
 
 app.on('window-all-closed', () => {

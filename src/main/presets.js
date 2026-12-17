@@ -34,8 +34,19 @@ const PRESETS = [
   {
     id: 'slack',
     name: 'Slack',
-    url: 'https://app.slack.com/client',
+    url: '',
     color: '#4A154B',
+    hasTeamId: true,
+    urlTemplate: 'https://{teamId}.slack.com',
+    urlInputPrefix: 'https://',
+    urlInputSuffix: '.slack.com',
+  },
+  {
+    id: 'mattermost',
+    name: 'Mattermost',
+    url: '',
+    color: '#0058CC',
+    hasCustomUrl: true,
   },
   {
     id: 'notion',
@@ -78,7 +89,30 @@ const PRESETS = [
     name: 'Custom URL',
     url: '',
     color: '#6B7280',
+    hasCustomUrl: true,
   },
 ];
 
-module.exports = { PRESETS, chromeUserAgent };
+/**
+ * Resolve service URL from preset + add-service payload.
+ * @returns {string}
+ */
+function resolvePresetUrl(preset, payload = {}) {
+  if (!preset) return String(payload.url || '').trim();
+  if (preset.hasTeamId && preset.urlTemplate) {
+    const teamId = String(payload.teamId || '')
+      .trim()
+      .replace(/^https?:\/\//i, '')
+      .replace(/\.slack\.com.*$/i, '')
+      .replace(/\/$/, '');
+    const safe = teamId.replace(/[^a-zA-Z0-9._-]/g, '');
+    if (!safe) return '';
+    return preset.urlTemplate.replace('{teamId}', safe);
+  }
+  if (preset.hasCustomUrl || preset.id === 'custom') {
+    return String(payload.url || '').trim();
+  }
+  return String(payload.url || preset.url || '').trim();
+}
+
+module.exports = { PRESETS, chromeUserAgent, resolvePresetUrl };
