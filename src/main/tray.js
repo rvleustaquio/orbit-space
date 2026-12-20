@@ -21,8 +21,9 @@ function destroyTray() {
 /**
  * @param {{
  *   getConfig: () => { services: Array<{id:string,name:string}>, activeServiceId: string|null },
- *   getBadgeTotal: () => number,
  *   focusWindow: () => void,
+ *   isDndActive: () => boolean,
+ *   dndMenuItems: () => Electron.MenuItemConstructorOptions[],
  *   selectService: (id: string) => void,
  *   quitApp: () => void,
  * }} api
@@ -48,10 +49,7 @@ function createOrUpdateTray(api) {
   }
 
   const config = api.getConfig() || { services: [] };
-  const services = (config.services || []).slice(0, 8);
-  const total = api.getBadgeTotal() || 0;
-  tray.setToolTip(total > 0 ? `Orbit Space (${total})` : 'Orbit Space');
-
+  const services = (config.services || []).filter((s) => !s.disabled).slice(0, 8);
   /** @type {Electron.MenuItemConstructorOptions[]} */
   const template = [
     { label: 'Abrir Orbit Space', click: () => api.focusWindow() },
@@ -69,6 +67,13 @@ function createOrUpdateTray(api) {
   }
 
   if (services.length) template.push({ type: 'separator' });
+  template.push(
+    {
+      label: api.isDndActive() ? 'Não perturbe (ativo)' : 'Não perturbe',
+      submenu: api.dndMenuItems(),
+    },
+    { type: 'separator' }
+  );
   template.push({
     label: 'Sair',
     click: () => api.quitApp(),
@@ -78,15 +83,8 @@ function createOrUpdateTray(api) {
   return tray;
 }
 
-function updateTrayTooltip(total) {
-  if (!tray) return;
-  const n = Number(total) || 0;
-  tray.setToolTip(n > 0 ? `Orbit Space (${n})` : 'Orbit Space');
-}
-
 module.exports = {
   createOrUpdateTray,
   destroyTray,
-  updateTrayTooltip,
   appIconPath,
 };

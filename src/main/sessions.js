@@ -15,23 +15,43 @@ const ALLOWED_PERMISSIONS = new Set([
 
 const GUEST_PRELOAD = path.join(__dirname, '../preload/webview-guest.js');
 const registeredPreloads = new Set();
+const downloadSessions = new Set();
+/** @type {((event: Electron.Event, item: Electron.DownloadItem, wc: Electron.WebContents) => void) | null} */
+let downloadHandler = null;
 
-function partitionId(serviceId) {
-  return `persist:orbit-${serviceId}`;
+function setDownloadHandler(handler) {
+  downloadHandler = handler;
 }
 
-function getSession(serviceId) {
-  return session.fromPartition(partitionId(serviceId));
+function registerDownloads(profileId) {
+  const key = partitionId(profileId);
+  if (downloadSessions.has(key)) return;
+  downloadSessions.add(key);
+  getSession(profileId).on('will-download', (event, item, wc) => {
+    downloadHandler?.(event, item, wc);
+  });
 }
 
-function serviceIdFromPartition(partition) {
+function profileOf(service) {
+  return service?.profileId || service?.id;
+}
+
+function partitionId(profileId) {
+  return `persist:orbit-${profileId}`;
+}
+
+function getSession(profileId) {
+  return session.fromPartition(partitionId(profileId));
+}
+
+function profileIdFromPartition(partition) {
   const raw = String(partition || '');
   const m = raw.match(/^persist:orbit-(.+)$/);
   return m ? m[1] : null;
 }
 
-function setupPermissions(serviceId) {
-  const ses = getSession(serviceId);
+function setupPermissions(profileId) {
+  const ses = getSession(profileId);
   ses.setPermissionRequestHandler((_wc, permission, callback) => {
     callback(ALLOWED_PERMISSIONS.has(permission));
   });
@@ -39,13 +59,13 @@ function setupPermissions(serviceId) {
   ses.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
 }
 
-function registerGuestPreload(serviceId) {
-  const key = partitionId(serviceId);
+function registerGuestPreload(profileId) {
+  const key = partitionId(profileId);
   if (registeredPreloads.has(key)) return;
-  const ses = getSession(serviceId);
+  const ses = getSession(profileId);
   try {
     ses.registerPreloadScript({
-      id: `orbit-guest-${serviceId}`,
+      id: `orbit-guest-${profileId}`,
       type: 'frame',
       filePath: GUEST_PRELOAD,
     });
@@ -64,7 +84,7 @@ function registerGuestPreload(serviceId) {
 }
 
 function applySpellcheck(service) {
-  const ses = getSession(service.id);
+  const ses = getSession(profileOf(service));
   const enabled = service.spellcheck !== false;
   try {
     ses.setSpellCheckerEnabled(enabled);
@@ -85,7 +105,7 @@ function applySpellcheck(service) {
 }
 
 async function applyProxy(service) {
-  const ses = getSession(service.id);
+  const ses = getSession(profileOf(service));
   try {
     if (!service.proxyEnabled || !service.proxyHost) {
       await ses.setProxy({ mode: 'direct' });
@@ -114,8 +134,10 @@ async function applyProxy(service) {
 }
 
 function prepareServiceSession(service) {
-  setupPermissions(service.id);
-  registerGuestPreload(service.id);
+  const profileId = profileOf(service);
+  setupPermissions(profileId);
+  registerGuestPreload(profileId);
+  registerDownloads(profileId);
   applySpellcheck(service);
   applyProxy(service).catch(() => {});
 }
@@ -124,14 +146,14 @@ function prepareAll(services) {
   for (const service of services || []) prepareServiceSession(service);
 }
 
-function clearServiceData(serviceId) {
-  return getSession(serviceId).clearStorageData();
+function clearProfileData(profileId) {
+  return getSession(profileId).clearStorageData();
 }
 
 function flushAll(services) {
-  for (const service of services || []) {
+  for (const profileId of new Set((services || []).map(profileOf))) {
     try {
-      getSession(service.id).flushStorageData();
+      getSession(profileId).flushStorageData();
     } catch {
       /* ignore */
     }
@@ -147,11 +169,13 @@ function listSpellcheckLanguages() {
 }
 
 module.exports = {
+  profileOf,
   partitionId,
-  serviceIdFromPartition,
+  profileIdFromPartition,
   prepareServiceSession,
   prepareAll,
-  clearServiceData,
+  setDownloadHandler,
+  clearProfileData,
   flushAll,
   listSpellcheckLanguages,
   applySpellcheck,

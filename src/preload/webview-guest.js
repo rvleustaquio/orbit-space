@@ -1,17 +1,11 @@
 /**
  * Runs inside each service <webview> partition.
- * Relays notifications, recipe badges, media state, and dark mode.
+ * Relays notifications, recipe badges, and media state.
  */
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
-const DEFAULT_DARK_CSS = `
-html.orbit-dark-root { filter: invert(1) hue-rotate(180deg); }
-html.orbit-dark-root img,
-html.orbit-dark-root video,
-html.orbit-dark-root picture,
-html.orbit-dark-root canvas,
-html.orbit-dark-root svg { filter: invert(1) hue-rotate(180deg); }
-`;
+/** @type {{ presetId?: string, badgeCode?: string, serviceName?: string, silenced?: boolean, hideContent?: boolean } | null} */
+let guestConfig = null;
 
 try {
   contextBridge.exposeInMainWorld('orbitGuest', {
@@ -22,6 +16,12 @@ try {
         /* ignore */
       }
     },
+    // Read synchronously by the page-world hook on every notification.
+    policy: () => ({
+      silenced: Boolean(guestConfig?.silenced),
+      hideContent: Boolean(guestConfig?.hideContent),
+      serviceName: String(guestConfig?.serviceName || ''),
+    }),
   });
 } catch {
   // Preload may run twice (session + tag); ignore duplicate expose.
@@ -31,9 +31,45 @@ const HOOK = `
 (function () {
   const Native = window.Notification;
   if (!Native || Native.__orbitHooked) return;
-  const Wrapped = function Notification(title, options) {
-    const n = new Native(title, options);
+  const live = (window.__orbitNotifications = window.__orbitNotifications || new Set());
+  const policy = () => {
     try {
+      return (window.orbitGuest && window.orbitGuest.policy()) || {};
+    } catch (e) {
+      return {};
+    }
+  };
+  const masked = (p, title, options) => {
+    if (!p.hideContent) return [title, options];
+    const opts = Object.assign({}, options || {});
+    opts.body = 'Nova notificação';
+    delete opts.icon;
+    delete opts.image;
+    return [p.serviceName || 'Orbit Space', opts];
+  };
+  // Silenced: hand back an inert object so the page's own code keeps working.
+  const stub = (title, options) => {
+    const t = new EventTarget();
+    return Object.assign(t, {
+      title: String(title || ''),
+      body: '',
+      tag: (options && options.tag) || '',
+      data: (options && options.data) || null,
+      onclick: null,
+      onclose: null,
+      onshow: null,
+      onerror: null,
+      close() {},
+    });
+  };
+  const Wrapped = function Notification(title, options) {
+    const p = policy();
+    if (p.silenced) return stub(title, options);
+    const [t, o] = masked(p, title, options);
+    const n = new Native(t, o);
+    live.add(n);
+    try {
+      n.addEventListener('close', () => live.delete(n));
       n.addEventListener('click', () => {
         try {
           window.orbitGuest && window.orbitGuest.notificationClick();
@@ -59,15 +95,41 @@ const HOOK = `
   }
   Wrapped.__orbitHooked = true;
   window.Notification = Wrapped;
+
+  const SWR = window.ServiceWorkerRegistration;
+  if (SWR && SWR.prototype.showNotification && !SWR.prototype.__orbitHooked) {
+    const original = SWR.prototype.showNotification;
+    SWR.prototype.showNotification = function (title, options) {
+      const p = policy();
+      if (p.silenced) return Promise.resolve();
+      const [t, o] = masked(p, title, options);
+      return original.call(this, t, o);
+    };
+    SWR.prototype.__orbitHooked = true;
+  }
+
+  window.__orbitClearNotifications = function () {
+    for (const n of live) {
+      try {
+        n.close();
+      } catch (e) {}
+    }
+    live.clear();
+    try {
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        for (const reg of regs) {
+          reg.getNotifications().then((list) => list.forEach((n) => n.close()));
+        }
+      });
+    } catch (e) {}
+  };
 })();
 true;
 `;
 
-/** @type {{ presetId?: string, darkMode?: boolean, badgeCode?: string, darkModeCss?: string } | null} */
-let guestConfig = null;
 let lastBadgeKey = '';
+let lastBadgeTotal = 0;
 let lastMedia = null;
-let darkStyleEl = null;
 
 function installHook() {
   try {
@@ -83,38 +145,15 @@ async function refreshConfig() {
   } catch {
     guestConfig = null;
   }
-  applyDarkMode();
-}
-
-function applyDarkMode() {
-  const enabled = Boolean(guestConfig?.darkMode);
-  try {
-    const doc = document;
-    if (!doc?.documentElement) return;
-    doc.documentElement.classList.toggle('orbit-dark-root', enabled);
-    if (!enabled) {
-      darkStyleEl?.remove();
-      darkStyleEl = null;
-      return;
-    }
-    if (!darkStyleEl) {
-      darkStyleEl = doc.createElement('style');
-      darkStyleEl.id = 'orbit-dark-style';
-      (doc.head || doc.documentElement).appendChild(darkStyleEl);
-    }
-    const extra = typeof guestConfig?.darkModeCss === 'string' ? guestConfig.darkModeCss : '';
-    darkStyleEl.textContent = DEFAULT_DARK_CSS + '\n' + extra;
-  } catch {
-    /* ignore */
-  }
 }
 
 async function pollBadge() {
   const code = guestConfig?.badgeCode;
   if (!code) return;
   try {
+    // Recipes may return a value or a Promise (e.g. WhatsApp IndexedDB).
     const result = await webFrame.executeJavaScript(
-      `(function(){ try { return (${code}); } catch (e) { return null; } })()`,
+      `(async function(){ try { return await (${code}); } catch (e) { return null; } })()`,
       true
     );
     let direct = 0;
@@ -130,6 +169,10 @@ async function pollBadge() {
     const key = `${direct}:${indirect}`;
     if (key === lastBadgeKey) return;
     lastBadgeKey = key;
+    const total = direct + indirect;
+    // Everything was read elsewhere (phone, another tab): drop the stale popups too.
+    if (total === 0 && lastBadgeTotal > 0) clearNotifications();
+    lastBadgeTotal = total;
     ipcRenderer.send('orbit:badge', { direct, indirect });
   } catch {
     /* ignore */
@@ -179,3 +222,18 @@ setInterval(() => {
 ipcRenderer.on('orbit:guest-settings', () => {
   refreshConfig().catch(() => {});
 });
+
+function clearNotifications() {
+  try {
+    webFrame
+      .executeJavaScript(
+        'window.__orbitClearNotifications && window.__orbitClearNotifications()',
+        true
+      )
+      .catch(() => {});
+  } catch {
+    /* ignore */
+  }
+}
+
+ipcRenderer.on('orbit:clear-notifications', clearNotifications);

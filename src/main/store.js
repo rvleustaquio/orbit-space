@@ -13,7 +13,15 @@ const DEFAULT_SETTINGS = {
   enableTray: true,
   closeToTray: true,
   minimizeToTray: false,
+  openAtLogin: false,
+  showNavBar: false,
+  hideNotificationContent: false,
+  // 0 = off, -1 = until turned off, otherwise epoch ms.
+  dndUntil: 0,
 };
+
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 2.5;
 
 const DEFAULT_CONFIG = {
   services: [],
@@ -36,7 +44,32 @@ function normalizeSettings(settings) {
     enableTray: src.enableTray !== false,
     closeToTray: src.closeToTray !== false,
     minimizeToTray: Boolean(src.minimizeToTray),
+    openAtLogin: Boolean(src.openAtLogin),
+    showNavBar: Boolean(src.showNavBar),
+    hideNotificationContent: Boolean(src.hideNotificationContent),
+    dndUntil: normalizeDndUntil(src.dndUntil),
   };
+}
+
+function normalizeDndUntil(value) {
+  const n = Number(value);
+  if (n === -1) return -1;
+  return Number.isFinite(n) && n > Date.now() ? Math.floor(n) : 0;
+}
+
+function normalizeZoom(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  return Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, n)) * 10) / 10;
+}
+
+function normalizeTime(value, fallback) {
+  const m = String(value || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallback;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return fallback;
+  return `${String(h).padStart(2, '0')}:${m[2]}`;
 }
 
 function clampRatio(ratio) {
@@ -75,10 +108,18 @@ function normalizeService(service) {
     ...service,
     // Always embedded in Orbit (Electron cannot share Brave/Chrome user-data-dir live).
     isolateProfile: true,
+    // Partition owner: own id, or another service's profileId when sharing a session.
+    profileId:
+      typeof service.profileId === 'string' && service.profileId ? service.profileId : service.id,
     hibernate: Boolean(service.hibernate),
+    disabled: Boolean(service.disabled),
     muted: Boolean(service.muted),
-    darkMode: Boolean(service.darkMode),
-    trapLinks: service.trapLinks !== false,
+    zoom: normalizeZoom(service.zoom),
+    hideNotificationContent: Boolean(service.hideNotificationContent),
+    workHoursEnabled: Boolean(service.workHoursEnabled),
+    workStart: normalizeTime(service.workStart, '09:00'),
+    workEnd: normalizeTime(service.workEnd, '18:00'),
+    linksInServices: service.linksInServices !== false,
     proxyEnabled: Boolean(service.proxyEnabled),
     proxyHost: typeof service.proxyHost === 'string' ? service.proxyHost.trim() : '',
     proxyPort: normalizeProxyPort(service.proxyPort),
@@ -90,6 +131,17 @@ function normalizeService(service) {
     color: typeof service.color === 'string' && service.color ? service.color : '#6B7280',
   };
 }
+
+/** Session-level fields: one Electron session per partition, so siblings must agree. */
+const PROFILE_FIELDS = [
+  'proxyEnabled',
+  'proxyHost',
+  'proxyPort',
+  'proxyUser',
+  'proxyPassword',
+  'spellcheck',
+  'spellcheckLanguages',
+];
 
 function configPath() {
   return path.join(app.getPath('userData'), 'config.json');
@@ -132,9 +184,11 @@ module.exports = {
   normalizeService,
   normalizeSettings,
   normalizeSplit,
+  normalizeZoom,
   clampRatio,
   DEFAULT_CONFIG,
   DEFAULT_SETTINGS,
   DEFAULT_SPELLCHECK_LANGUAGES,
   HIBERNATION_STRATEGIES,
+  PROFILE_FIELDS,
 };

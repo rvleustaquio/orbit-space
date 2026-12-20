@@ -297,6 +297,235 @@ body {
   min-width: 0;
   height: 100%;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Bars sit in the flow (not over the webview) so they never cover page content. */
+.stage-main {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.nav-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
+}
+
+.nav-bar[hidden],
+.notice-bar[hidden],
+.downloads-bar[hidden],
+.disabled-view[hidden],
+.toast[hidden],
+.time-row[hidden] {
+  display: none !important;
+}
+
+.nav-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.nav-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.nav-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.nav-url {
+  flex: 1;
+  min-width: 0;
+  margin-left: 8px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+
+.notice-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, #f5b041 14%, var(--bg-elevated));
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.notice-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.notice-actions,
+.button-row {
+  display: flex;
+  gap: 8px;
+}
+
+.ghost-btn.small,
+.primary-btn.small {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.disabled-view {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  padding: 48px;
+  background: var(--bg);
+}
+
+.toast {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 8;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.downloads-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
+}
+
+.downloads-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.download-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 200px;
+  max-width: 260px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 12px;
+}
+
+.download-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.download-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.download-status {
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.download-progress {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.download-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.download-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.link-btn {
+  border: none;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.link-btn.muted {
+  color: var(--text-muted);
+}
+
+.time-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+#btn-dnd .dnd-slash {
+  display: none;
+}
+
+#btn-dnd.is-active {
+  color: #f5b041;
+  border-color: #f5b041;
+}
+
+#btn-dnd.is-active .dnd-slash {
+  display: inline;
+}
+
+.service-btn.is-disabled .service-dot,
+.split-half.is-disabled .service-dot {
+  opacity: 0.35;
+  filter: grayscale(1);
 }
 
 .views-root {
@@ -520,6 +749,7 @@ body.is-overlay .split-divider {
 .field input[type='search'],
 .field input[type='number'],
 .field input[type='password'],
+.field input[type='time'],
 .field select {
   appearance: none;
   border: 1px solid var(--border);
@@ -530,6 +760,10 @@ body.is-overlay .split-divider {
   color: var(--text);
   background: var(--bg);
   outline: none;
+}
+
+.field input[type='time'] {
+  color-scheme: dark;
 }
 
 .field input[type='color'] {

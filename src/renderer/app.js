@@ -3,6 +3,12 @@ const $ = (sel) => document.querySelector(sel);
 const MAINTENANCE_MS = 15 * 1000;
 const BADGE_POLL_MS = 2 * 1000;
 const DEFAULT_HIBERNATE_MS = 5 * 60 * 1000;
+const BACKGROUND_LOAD_DELAY_MS = 3 * 1000;
+const BACKGROUND_LOAD_TIMEOUT_MS = 20 * 1000;
+const RECOVERY_DELAYS_MS = [2000, 5000, 15000, 30000, 60000];
+const RECOVERY_WINDOW_MS = 10 * 60 * 1000;
+// Chromium ERR_ABORTED: a navigation replaced by another (or sent to the browser).
+const ERR_ABORTED = -3;
 const HIBERNATE_ICON = `<svg width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M5.6 1.2A3.2 3.2 0 1 0 6.8 5.2 2.4 2.4 0 0 1 5.6 1.2Z" fill="currentColor"/></svg>`;
 const PREFERRED_LANGS = new Set(['pt-BR', 'en-US']);
 
@@ -26,9 +32,8 @@ const els = {
   color: $('#color'),
   btnClose: $('#btn-close-modal'),
   btnCancel: $('#btn-cancel'),
-  importBrowserField: $('#import-browser-field'),
-  importBrowserSession: $('#import-browser-session'),
-  importBrowserHint: $('#import-browser-hint'),
+  shareProfileField: $('#share-profile-field'),
+  shareProfile: $('#share-profile'),
   modalSettings: $('#modal-settings'),
   formSettings: $('#form-settings'),
   setName: $('#set-name'),
@@ -43,8 +48,7 @@ const els = {
   btnDoneIcons: $('#btn-done-icons'),
   setHibernate: $('#set-hibernate'),
   setMuted: $('#set-muted'),
-  setDarkMode: $('#set-dark-mode'),
-  setTrapLinks: $('#set-trap-links'),
+  setLinksInServices: $('#set-links-in-services'),
   setProxyEnabled: $('#set-proxy-enabled'),
   proxyFields: $('#proxy-fields'),
   setProxyHost: $('#set-proxy-host'),
@@ -70,6 +74,33 @@ const els = {
   quickSwitchInput: $('#quick-switch-input'),
   quickSwitchList: $('#quick-switch-list'),
   btnCloseQuickSwitch: $('#btn-close-quick-switch'),
+  btnDnd: $('#btn-dnd'),
+  navBar: $('#nav-bar'),
+  navBack: $('#nav-back'),
+  navForward: $('#nav-forward'),
+  navReload: $('#nav-reload'),
+  navHome: $('#nav-home'),
+  navUrl: $('#nav-url'),
+  noticeBar: $('#notice-bar'),
+  noticeText: $('#notice-text'),
+  noticeActions: $('#notice-actions'),
+  disabledView: $('#disabled-view'),
+  disabledName: $('#disabled-name'),
+  btnEnableService: $('#btn-enable-service'),
+  toast: $('#toast'),
+  downloadsBar: $('#downloads-bar'),
+  downloadsList: $('#downloads-list'),
+  btnClearDownloads: $('#btn-clear-downloads'),
+  setHideContent: $('#set-hide-content'),
+  setWorkHours: $('#set-work-hours'),
+  workHoursFields: $('#work-hours-fields'),
+  setWorkStart: $('#set-work-start'),
+  setWorkEnd: $('#set-work-end'),
+  setOpenAtLogin: $('#set-open-at-login'),
+  setShowNavBar: $('#set-show-nav-bar'),
+  setHideContentGlobal: $('#set-hide-content-global'),
+  btnExportConfig: $('#btn-export-config'),
+  btnImportConfig: $('#btn-import-config'),
 };
 
 let state = {
@@ -79,8 +110,20 @@ let state = {
   split: null,
   settings: { hibernationStrategy: 300 },
   recipeBadgeIds: new Set(),
+  silencedIds: new Set(),
 };
 let presets = [];
+/** Page a hibernated service was on, so it wakes up there instead of at its home URL. */
+const lastUrls = new Map();
+/** URL to open when the service's webview is created (link routed from another service). */
+const pendingUrls = new Map();
+/** @type {Map<string, { times: number[], timer: ReturnType<typeof setTimeout> | null }>} */
+const recovery = new Map();
+/** Services the background loader already handled (avoid re-creating hibernated ones). */
+const backgroundLoaded = new Set();
+let backgroundReady = false;
+let backgroundRunning = false;
+let toastTimer = null;
 let settingsServiceId = null;
 let settingsIconId = '';
 let availableLanguages = [];
@@ -100,10 +143,6 @@ function hibernateAfterMs() {
   return DEFAULT_HIBERNATE_MS;
 }
 
-function serviceHasRecipeBadge(service) {
-  return Boolean(service?.presetId && state.recipeBadgeIds.has(service.presetId));
-}
-
 /** WhatsApp/Gmail-style unread from document title — strip bidi marks that break ^\(N\). */
 function unreadFromTitle(title) {
   const cleaned = String(title || '')
@@ -119,8 +158,7 @@ function unreadFromTitle(title) {
 
 function applyTitleBadge(serviceId, title) {
   if (!serviceId) return;
-  const service = state.services.find((s) => s.id === serviceId);
-  if (serviceHasRecipeBadge(service)) return;
+  // Main ignores title counts once the service's recipe has reported.
   setBadgeCount(serviceId, unreadFromTitle(title));
 }
 
@@ -192,6 +230,10 @@ function touch(serviceId) {
   if (serviceId) lastUsedAt.set(serviceId, Date.now());
 }
 
+function profileOf(service) {
+  return service?.profileId || service?.id;
+}
+
 function getWebview(serviceId) {
   return els.viewsRoot.querySelector(`webview[data-service-id="${serviceId}"]`);
 }
@@ -229,17 +271,21 @@ function createWebview(service) {
   let webview = getWebview(service.id);
   if (webview) return webview;
 
+  const startUrl = pendingUrls.get(service.id) || lastUrls.get(service.id) || service.url;
+  pendingUrls.delete(service.id);
+  lastUrls.delete(service.id);
+
   webview = document.createElement('webview');
   webview.dataset.serviceId = service.id;
   webview.className = 'service-webview is-hidden';
-  webview.setAttribute('partition', `persist:orbit-${service.id}`);
+  webview.setAttribute('partition', `persist:orbit-${profileOf(service)}`);
   webview.setAttribute('allowpopups', 'false');
   webview.setAttribute(
     'webpreferences',
     'contextIsolation=yes, nativeWindowOpen=yes, backgroundThrottling=yes'
   );
   if (service.userAgent) webview.setAttribute('useragent', service.userAgent);
-  webview.src = service.url;
+  webview.src = startUrl;
 
   const syncBadgeFromWebview = (title) => {
     const t = title || (typeof webview.getTitle === 'function' ? webview.getTitle() : '');
@@ -256,6 +302,21 @@ function createWebview(service) {
     syncBadgeFromWebview();
     applyWebviewMute(webview, service);
   });
+  webview.addEventListener('did-attach', () => {
+    try {
+      window.orbit.registerWebview(service.id, webview.getWebContentsId()).catch(() => {});
+    } catch {
+      /* not attached yet */
+    }
+  });
+  for (const evt of ['did-navigate', 'did-navigate-in-page', 'did-stop-loading']) {
+    webview.addEventListener(evt, updateNavBar);
+  }
+  webview.addEventListener('did-fail-load', (e) => {
+    if (!e.isMainFrame || e.errorCode === ERR_ABORTED) return;
+    scheduleRecovery(service.id);
+  });
+  webview.addEventListener('render-process-gone', () => scheduleRecovery(service.id));
 
   // External links: handled in main via setWindowOpenHandler + will-navigate.
 
@@ -266,20 +327,107 @@ function createWebview(service) {
 }
 
 function applyWebviewMute(webview, service) {
-  if (!webview) return;
+  if (!webview || !service) return;
+  // DND / outside work hours: silence background services, keep the one on screen audible.
+  const silenced = state.silencedIds.has(service.id) && !isServiceInUse(service.id);
   try {
     if (typeof webview.setAudioMuted === 'function') {
-      webview.setAudioMuted(Boolean(service?.muted));
+      webview.setAudioMuted(Boolean(service.muted) || silenced);
     }
   } catch {
     /* ignore */
   }
 }
 
-function destroyWebview(serviceId) {
+function refreshMutes() {
+  for (const service of state.services) applyWebviewMute(getWebview(service.id), service);
+}
+
+function rememberPage(serviceId, webview) {
+  try {
+    const url = webview.getURL();
+    if (/^https?:/i.test(url)) lastUrls.set(serviceId, url);
+  } catch {
+    /* not attached */
+  }
+}
+
+/** Unloads unless on screen or playing media. Hibernation keeps the page for the next wake-up. */
+function destroyWebview(serviceId, { keepPage = true } = {}) {
   if (isServiceInUse(serviceId)) return;
   if (mediaPlaying.get(serviceId)) return;
-  getWebview(serviceId)?.remove();
+  const webview = getWebview(serviceId);
+  if (!webview) return;
+  if (keepPage) rememberPage(serviceId, webview);
+  webview.remove();
+}
+
+/** Crashes and failed loads (offline, DNS) retry with backoff; gives up after 5 tries in 10 min. */
+function scheduleRecovery(serviceId) {
+  const entry = recovery.get(serviceId) || { times: [], timer: null };
+  recovery.set(serviceId, entry);
+  if (entry.timer) return;
+  const now = Date.now();
+  entry.times = entry.times.filter((t) => now - t < RECOVERY_WINDOW_MS);
+  if (entry.times.length >= RECOVERY_DELAYS_MS.length) return;
+  const delay = RECOVERY_DELAYS_MS[entry.times.length];
+  entry.times.push(now);
+  entry.timer = setTimeout(() => {
+    entry.timer = null;
+    try {
+      getWebview(serviceId)?.reload();
+    } catch {
+      /* gone */
+    }
+  }, delay);
+}
+
+function recoverNow() {
+  for (const [serviceId, entry] of recovery) {
+    if (!entry.timer) continue;
+    clearTimeout(entry.timer);
+    entry.timer = null;
+    try {
+      getWebview(serviceId)?.reload();
+    } catch {
+      /* gone */
+    }
+  }
+}
+
+function waitForLoad(webview, timeoutMs) {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      webview.removeEventListener('did-stop-loading', done);
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    webview.addEventListener('did-stop-loading', done);
+  });
+}
+
+/**
+ * Loads non-hibernating services one at a time, in sidebar order, so badges and notifications
+ * work without opening each one — and without the CPU/RAM spike of loading all at once.
+ */
+async function loadInBackground() {
+  if (!backgroundReady || backgroundRunning) return;
+  backgroundRunning = true;
+  try {
+    for (;;) {
+      const next = state.services.find(
+        (s) => !s.disabled && !s.hibernate && !backgroundLoaded.has(s.id) && !getWebview(s.id)
+      );
+      if (!next) break;
+      backgroundLoaded.add(next.id);
+      const webview = createWebview(next);
+      applyBackgroundThrottling(webview, !isServiceInUse(next.id));
+      await waitForLoad(webview, BACKGROUND_LOAD_TIMEOUT_MS);
+    }
+  } finally {
+    backgroundRunning = false;
+  }
 }
 
 function setWebviewVisible(serviceId, visible) {
@@ -325,9 +473,13 @@ function applySplitLayout() {
 function setBadgeCount(serviceId, count) {
   const n = Math.max(0, Number(count) || 0);
   if ((state.badges[serviceId] || 0) === n) return;
-  state.badges = { ...state.badges, [serviceId]: n };
-  applyBadges(state.badges);
-  window.orbit.setBadges(state.badges).catch(() => {});
+  // Main decides (recipe may own this badge); apply its answer, not the title guess.
+  window.orbit
+    .setBadges({ [serviceId]: n })
+    .then((badges) => {
+      if (badges && typeof badges === 'object') applyBadges(badges);
+    })
+    .catch(() => {});
 }
 
 function syncWebviews() {
@@ -345,6 +497,12 @@ function syncWebviews() {
   }
 
   for (const service of state.services) {
+    if (service.disabled) {
+      destroyWebview(service.id, { keepPage: false });
+      // destroyWebview refuses while on screen; a disabled service must go regardless.
+      getWebview(service.id)?.remove();
+      continue;
+    }
     const inSplit = Boolean(split) && (service.id === split.leftId || service.id === split.rightId);
     const wantVisible = showSplit ? inSplit : service.id === state.activeServiceId;
     // Create on demand when in use; keep already-mounted ones via shouldKeepLoaded.
@@ -363,6 +521,227 @@ function syncWebviews() {
   }
 
   applySplitLayout();
+  refreshMutes();
+  updateDisabledView();
+  updateNavBar();
+}
+
+function activeService() {
+  return state.services.find((s) => s.id === state.activeServiceId) || null;
+}
+
+function updateDisabledView() {
+  const svc = activeService();
+  const show = Boolean(svc?.disabled) && !activeInSplit();
+  els.disabledView.hidden = !show;
+  if (show) els.disabledName.textContent = svc.name;
+}
+
+function navWebview() {
+  const svc = activeService();
+  return svc && !svc.disabled ? getWebview(svc.id) : null;
+}
+
+function updateNavBar() {
+  const show = Boolean(state.settings?.showNavBar) && state.services.length > 0;
+  els.navBar.hidden = !show;
+  if (!show) return;
+  const webview = navWebview();
+  let url = '';
+  let back = false;
+  let forward = false;
+  if (webview) {
+    try {
+      url = webview.getURL();
+      back = webview.canGoBack();
+      forward = webview.canGoForward();
+    } catch {
+      /* not ready */
+    }
+  }
+  els.navUrl.textContent = url;
+  els.navUrl.title = url;
+  els.navBack.disabled = !back;
+  els.navForward.disabled = !forward;
+  els.navReload.disabled = !webview;
+  els.navHome.disabled = !webview;
+}
+
+function setupNavBar() {
+  const run = (fn) => {
+    const webview = navWebview();
+    if (!webview) return;
+    try {
+      fn(webview);
+    } catch {
+      /* not ready */
+    }
+  };
+  els.navBack.addEventListener('click', () => run((w) => w.goBack()));
+  els.navForward.addEventListener('click', () => run((w) => w.goForward()));
+  els.navReload.addEventListener('click', () => run((w) => w.reload()));
+  els.navHome.addEventListener('click', () =>
+    run((w) => w.loadURL(activeService().url).catch(() => {}))
+  );
+}
+
+function isDndActive() {
+  const until = Number(state.settings?.dndUntil) || 0;
+  return until === -1 || until > Date.now();
+}
+
+function updateDndButton() {
+  const active = isDndActive();
+  els.btnDnd.classList.toggle('is-active', active);
+  const until = Number(state.settings?.dndUntil) || 0;
+  let title = 'Não perturbe';
+  if (active && until === -1) title = 'Não perturbe: ativo até você reativar';
+  else if (active) {
+    const when = new Date(until).toLocaleString('pt-BR', {
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    title = `Não perturbe até ${when}`;
+  }
+  els.btnDnd.title = title;
+  els.btnDnd.setAttribute('aria-label', title);
+}
+
+function showToast(text) {
+  els.toast.textContent = text;
+  els.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    els.toast.hidden = true;
+  }, 1500);
+}
+
+function hideNotice() {
+  els.noticeBar.hidden = true;
+  els.noticeActions.innerHTML = '';
+}
+
+function noticeButton(label, onClick, primary = false) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `${primary ? 'primary-btn' : 'ghost-btn'} small`;
+  btn.textContent = label;
+  btn.addEventListener('click', () => {
+    hideNotice();
+    onClick?.();
+  });
+  return btn;
+}
+
+function showMemoryWarning({ serviceId, mb }) {
+  const svc = state.services.find((s) => s.id === serviceId);
+  if (!svc) return;
+  const gb = (mb / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+  els.noticeText.textContent = `${svc.name} está usando ${gb} GB de memória.`;
+  els.noticeActions.innerHTML = '';
+  els.noticeActions.append(noticeButton('Recarregar', () => getWebview(serviceId)?.reload(), true));
+  if (!isServiceInUse(serviceId)) {
+    els.noticeActions.append(noticeButton('Hibernar agora', () => destroyWebview(serviceId)));
+  }
+  els.noticeActions.append(noticeButton('Ignorar'));
+  els.noticeBar.hidden = false;
+}
+
+function formatBytes(n) {
+  const v = Number(n) || 0;
+  if (v < 1024) return `${v} B`;
+  if (v < 1024 * 1024) return `${Math.round(v / 1024)} KB`;
+  if (v < 1024 * 1024 * 1024) return `${(v / 1024 / 1024).toFixed(1)} MB`;
+  return `${(v / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+function downloadStatus(d) {
+  if (d.state === 'completed') return 'Concluído';
+  if (d.state === 'cancelled') return 'Cancelado';
+  if (d.state === 'interrupted') return 'Falhou';
+  const size = d.total
+    ? `${formatBytes(d.received)} / ${formatBytes(d.total)}`
+    : formatBytes(d.received);
+  return d.state === 'paused' ? `Pausado · ${size}` : size;
+}
+
+function downloadAction(label, onClick, muted = false) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'link-btn' + (muted ? ' muted' : '');
+  btn.textContent = label;
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
+function renderDownloads(list) {
+  const items = Array.isArray(list) ? list : [];
+  els.downloadsBar.hidden = items.length === 0;
+  els.downloadsList.innerHTML = '';
+  for (const d of [...items].reverse()) {
+    const active = d.state === 'progressing' || d.state === 'paused';
+    const item = document.createElement('div');
+    item.className = 'download-item';
+
+    const head = document.createElement('div');
+    head.className = 'download-head';
+    const name = document.createElement('span');
+    name.className = 'download-name';
+    name.textContent = d.filename;
+    name.title = d.savePath;
+    const status = document.createElement('span');
+    status.className = 'download-status';
+    status.textContent = downloadStatus(d);
+    head.append(name, status);
+    item.append(head);
+
+    if (active) {
+      const bar = document.createElement('div');
+      bar.className = 'download-progress';
+      const fill = document.createElement('span');
+      fill.style.width = d.total ? `${Math.round((d.received / d.total) * 100)}%` : '30%';
+      bar.append(fill);
+      item.append(bar);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'download-actions';
+    if (active) {
+      actions.append(downloadAction('Cancelar', () => window.orbit.cancelDownload(d.id)));
+    } else {
+      if (d.state === 'completed') {
+        actions.append(
+          downloadAction('Abrir', () => window.orbit.openDownload(d.id)),
+          downloadAction('Mostrar na pasta', () => window.orbit.showDownload(d.id))
+        );
+      }
+      actions.append(downloadAction('Dispensar', () => window.orbit.dismissDownload(d.id), true));
+    }
+    item.append(actions);
+    els.downloadsList.append(item);
+  }
+}
+
+function openUrlInService({ serviceId, url }) {
+  if (!serviceId || !url) return;
+  const webview = getWebview(serviceId);
+  if (!webview) {
+    pendingUrls.set(serviceId, url);
+    return;
+  }
+  try {
+    webview.loadURL(url).catch(() => {});
+  } catch {
+    // Not dom-ready yet: replacing src still navigates.
+    webview.src = url;
+  }
+}
+
+/** Strip Electron's "Error invoking remote method 'x': Error:" prefix from IPC errors. */
+function ipcErrorMessage(err, fallback) {
+  const raw = String(err?.message || '');
+  return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '') || fallback;
 }
 
 function applyBackgroundThrottling(webview, throttle) {
@@ -393,6 +772,7 @@ function updateSplitFocus(activeId) {
 }
 
 function runMaintenance() {
+  updateDndButton();
   const now = Date.now();
   const limit = hibernateAfterMs();
   for (const service of state.services) {
@@ -509,9 +889,16 @@ function createSplitPairButton(split) {
 function createServiceButton(svc) {
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = 'service-btn' + (svc.id === state.activeServiceId ? ' active' : '');
+  btn.className =
+    'service-btn' +
+    (svc.id === state.activeServiceId ? ' active' : '') +
+    (svc.disabled ? ' is-disabled' : '');
   btn.style.setProperty('--svc-color', svc.color || '#6B7280');
-  btn.title = svc.hibernate ? `${svc.name} (hiberna)` : svc.name;
+  btn.title = svc.disabled
+    ? `${svc.name} (desativado)`
+    : svc.hibernate
+      ? `${svc.name} (hiberna)`
+      : svc.name;
   btn.dataset.id = svc.id;
   const badge = formatBadge(state.badges[svc.id]);
   const color = svc.color || '#6B7280';
@@ -575,7 +962,7 @@ function applyState(next) {
         s.iconId === n.iconId &&
         s.hibernate === n.hibernate &&
         s.muted === n.muted &&
-        s.darkMode === n.darkMode
+        s.disabled === n.disabled
       );
     });
   const splitSame = sameSplit(prev.split, nextSplit);
@@ -600,11 +987,10 @@ function applyState(next) {
     split: nextSplit,
     settings: nextSettings,
     recipeBadgeIds: nextRecipeIds,
+    silencedIds: next.silencedIds ? new Set(next.silencedIds) : prev.silencedIds,
   };
 
-  for (const service of nextServices) {
-    applyWebviewMute(getWebview(service.id), service);
-  }
+  updateDndButton();
 
   if (onlyFocusChanged) {
     updateSplitFocus(nextActive);
@@ -614,6 +1000,7 @@ function applyState(next) {
 
   renderList();
   syncWebviews();
+  loadInBackground();
 }
 
 function applyBadgeOn(host, serviceId) {
@@ -652,14 +1039,25 @@ async function handleContextMenu(serviceId, x, y) {
   else if (action === 'unsplit') await window.orbit.clearSplit();
   else if (action === 'reload') getWebview(serviceId)?.reload();
   else if (action === 'clear') {
-    if (confirm('Limpar cookies e dados deste perfil?')) {
-      await window.orbit.clearServiceData(serviceId);
-      destroyWebview(serviceId);
-      syncWebviews();
+    const svc = state.services.find((s) => s.id === serviceId);
+    const others = state.services.filter(
+      (s) => s.id !== serviceId && profileOf(s) === profileOf(svc)
+    );
+    const message = others.length
+      ? `Este perfil é compartilhado com ${others.map((s) => s.name).join(', ')}. ` +
+        'Limpar cookies e dados desloga todos. Continuar?'
+      : 'Limpar cookies e dados deste perfil?';
+    if (confirm(message)) {
+      const affected = await window.orbit.clearServiceData(serviceId);
+      for (const id of affected || [serviceId]) getWebview(id)?.reload();
     }
+  } else if (action === 'disable' || action === 'enable') {
+    await window.orbit.setServiceDisabled(serviceId, action === 'disable');
   } else if (action === 'remove') {
     if (confirm('Remover este serviço?')) {
-      destroyWebview(serviceId);
+      destroyWebview(serviceId, { keepPage: false });
+      lastUrls.delete(serviceId);
+      backgroundLoaded.delete(serviceId);
       await window.orbit.removeService(serviceId);
     }
   }
@@ -745,25 +1143,33 @@ function syncPresetFields() {
   }
 }
 
-async function refreshBrowserImportOption() {
-  try {
-    const info = await window.orbit.detectBrowserImport();
-    if (!els.importBrowserField) return;
-    els.importBrowserField.hidden = !info?.available;
-    if (info?.available && els.importBrowserHint) {
-      els.importBrowserHint.textContent =
-        `Copia cookies do ${info.browser} para o serviço embutido (snapshot). ` +
-        `Feche o ${info.browser} se a importação falhar.`;
-    }
-    if (!info?.available) els.importBrowserSession.checked = false;
-  } catch {
-    if (els.importBrowserField) els.importBrowserField.hidden = true;
+/** One option per existing profile; services sharing a partition are listed together. */
+function renderShareProfileOptions() {
+  if (!els.shareProfile) return;
+  const groups = new Map();
+  for (const svc of state.services) {
+    const key = profileOf(svc);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(svc);
   }
+  els.shareProfile.innerHTML = '';
+  const isolated = document.createElement('option');
+  isolated.value = '';
+  isolated.textContent = 'Novo perfil isolado';
+  els.shareProfile.appendChild(isolated);
+  for (const members of groups.values()) {
+    const opt = document.createElement('option');
+    opt.value = members[0].id;
+    opt.textContent = `Compartilhar com ${members.map((s) => s.name).join(', ')}`;
+    els.shareProfile.appendChild(opt);
+  }
+  els.shareProfile.value = '';
+  if (els.shareProfileField) els.shareProfileField.hidden = groups.size === 0;
 }
 
 async function openModal() {
   syncPresetFields();
-  await refreshBrowserImportOption();
+  renderShareProfileOptions();
   pushOverlay();
   els.modal.showModal();
   els.name.focus();
@@ -873,8 +1279,12 @@ async function openSettings(serviceId) {
   els.setColor.value = svc.color || '#6B7280';
   els.setHibernate.checked = Boolean(svc.hibernate);
   if (els.setMuted) els.setMuted.checked = Boolean(svc.muted);
-  if (els.setDarkMode) els.setDarkMode.checked = Boolean(svc.darkMode);
-  if (els.setTrapLinks) els.setTrapLinks.checked = svc.trapLinks !== false;
+  els.setLinksInServices.checked = svc.linksInServices !== false;
+  els.setHideContent.checked = Boolean(svc.hideNotificationContent);
+  els.setWorkHours.checked = Boolean(svc.workHoursEnabled);
+  els.setWorkStart.value = svc.workStart || '09:00';
+  els.setWorkEnd.value = svc.workEnd || '18:00';
+  els.workHoursFields.hidden = !els.setWorkHours.checked;
   if (els.setProxyEnabled) els.setProxyEnabled.checked = Boolean(svc.proxyEnabled);
   if (els.setProxyHost) els.setProxyHost.value = svc.proxyHost || '';
   if (els.setProxyPort) els.setProxyPort.value = svc.proxyPort || '';
@@ -913,6 +1323,9 @@ async function openAppSettings() {
   if (els.setEnableTray) els.setEnableTray.checked = settings?.enableTray !== false;
   if (els.setCloseToTray) els.setCloseToTray.checked = settings?.closeToTray !== false;
   if (els.setMinimizeToTray) els.setMinimizeToTray.checked = Boolean(settings?.minimizeToTray);
+  els.setOpenAtLogin.checked = Boolean(settings?.openAtLogin);
+  els.setShowNavBar.checked = Boolean(settings?.showNavBar);
+  els.setHideContentGlobal.checked = Boolean(settings?.hideNotificationContent);
   pushOverlay();
   els.modalAppSettings.showModal();
 }
@@ -926,7 +1339,13 @@ function renderQuickSwitchList(filter = '') {
   const q = String(filter || '')
     .trim()
     .toLowerCase();
-  const items = state.services.filter((s) => !q || String(s.name || '').toLowerCase().includes(q));
+  const items = state.services.filter(
+    (s) =>
+      !q ||
+      String(s.name || '')
+        .toLowerCase()
+        .includes(q)
+  );
   els.quickSwitchList.innerHTML = '';
   quickSwitchIndex = Math.min(quickSwitchIndex, Math.max(0, items.length - 1));
   items.forEach((svc, i) => {
@@ -975,29 +1394,24 @@ function selectServiceById(serviceId) {
 }
 
 function cycleService(delta) {
-  const list = state.services;
+  const list = state.services.filter((s) => !s.disabled || s.id === state.activeServiceId);
   if (!list.length) return;
   const idx = list.findIndex((s) => s.id === state.activeServiceId);
   const next = list[(Math.max(0, idx) + delta + list.length) % list.length];
   if (next) selectServiceById(next.id);
 }
 
+/** Keys are captured in main (before-input-event) so they work with focus inside a service. */
 function setupShortcuts() {
-  window.addEventListener('keydown', (e) => {
-    const meta = e.ctrlKey || e.metaKey;
-    if (!meta) return;
-    if (e.key === 'k' || e.key === 'K') {
-      e.preventDefault();
+  window.orbit.onShortcut((action) => {
+    if (action === 'quick-switch') {
       if (els.modalQuickSwitch?.open) closeQuickSwitch();
-      else openQuickSwitch();
+      else if (!document.body.classList.contains('is-overlay')) openQuickSwitch();
       return;
     }
-    if (e.key === 'Tab') {
-      const tag = (e.target && e.target.tagName) || '';
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (action === 'next-service' || action === 'prev-service') {
       if (document.body.classList.contains('is-overlay') && !els.modalQuickSwitch?.open) return;
-      e.preventDefault();
-      cycleService(e.shiftKey ? -1 : 1);
+      cycleService(action === 'prev-service' ? -1 : 1);
     }
   });
 
@@ -1045,11 +1459,69 @@ async function init() {
   applyState(config);
   setupSplitDivider();
   setupShortcuts();
+  setupNavBar();
   setInterval(runMaintenance, MAINTENANCE_MS);
   setInterval(pollWebviewBadges, BADGE_POLL_MS);
+  // Let the focused service load first, then fill in the rest.
+  setTimeout(() => {
+    backgroundReady = true;
+    loadInBackground();
+  }, BACKGROUND_LOAD_DELAY_MS);
 
   window.orbit.onConfigUpdated(applyState);
   window.orbit.onBadgesUpdated(applyBadges);
+  window.orbit.onSilenceUpdated((ids) => {
+    state.silencedIds = new Set(ids || []);
+    refreshMutes();
+  });
+  window.orbit.onDownloadsUpdated(renderDownloads);
+  window.orbit
+    .listDownloads()
+    .then(renderDownloads)
+    .catch(() => {});
+  window.orbit.onMemoryWarning(showMemoryWarning);
+  window.orbit.onOpenUrl(openUrlInService);
+  window.orbit.onZoom(({ serviceId, zoom }) => {
+    const svc = state.services.find((s) => s.id === serviceId);
+    if (svc) svc.zoom = zoom;
+    showToast(`Zoom ${Math.round((Number(zoom) || 1) * 100)}%`);
+  });
+  window.addEventListener('online', recoverNow);
+  els.btnDnd.addEventListener('click', () => {
+    const rect = els.btnDnd.getBoundingClientRect();
+    window.orbit.openDndMenu(rect.right + 4, rect.top).catch(() => {});
+  });
+  els.btnEnableService.addEventListener('click', () => {
+    if (state.activeServiceId) window.orbit.setServiceDisabled(state.activeServiceId, false);
+  });
+  els.btnClearDownloads.addEventListener('click', () => window.orbit.clearDownloads());
+  els.setWorkHours.addEventListener('change', () => {
+    els.workHoursFields.hidden = !els.setWorkHours.checked;
+  });
+  els.btnExportConfig.addEventListener('click', async () => {
+    try {
+      const result = await window.orbit.exportConfig();
+      if (result?.ok) showToast('Configuração exportada');
+    } catch (err) {
+      alert(ipcErrorMessage(err, 'Falha ao exportar'));
+    }
+  });
+  els.btnImportConfig.addEventListener('click', async () => {
+    const ok = confirm(
+      'Importar substitui a lista de serviços e as preferências atuais. ' +
+        'Serviços que já existem aqui (mesmo id) continuam logados; os outros vão pedir login. Continuar?'
+    );
+    if (!ok) return;
+    try {
+      const result = await window.orbit.importConfig();
+      if (result?.ok) {
+        closeAppSettings();
+        alert(`${result.count} serviço(s) importado(s).`);
+      }
+    } catch (err) {
+      alert(ipcErrorMessage(err, 'Falha ao importar'));
+    }
+  });
   window.orbit.onMediaUpdated?.(({ serviceId, playing }) => {
     if (!serviceId) return;
     mediaPlaying.set(serviceId, Boolean(playing));
@@ -1057,6 +1529,8 @@ async function init() {
   });
   window.orbit.onSettingsUpdated((next) => {
     state.settings = { ...state.settings, ...(next || {}) };
+    updateDndButton();
+    updateNavBar();
   });
   window.orbit.onNotificationOpen((serviceId) => {
     if (!serviceId) return;
@@ -1100,24 +1574,17 @@ async function init() {
   els.form.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      const result = await window.orbit.addService({
+      await window.orbit.addService({
         presetId: els.preset.value,
         name: els.name.value.trim(),
         url: els.url.value.trim(),
         teamId: els.teamId?.value?.trim() || '',
         color: els.color.value,
-        importBrowserSession: Boolean(els.importBrowserSession?.checked),
+        shareProfileWith: els.shareProfile?.value || '',
       });
       closeModal();
       els.form.reset();
-      if (els.importBrowserSession) els.importBrowserSession.checked = false;
       syncPresetFields();
-      if (result?.browserImport && !result.browserImport.ok) {
-        alert(
-          result.browserImport.error ||
-            'Serviço adicionado (embutido), mas a importação de cookies falhou.'
-        );
-      }
     } catch (err) {
       alert(err?.message || 'Falha ao adicionar');
     }
@@ -1137,8 +1604,11 @@ async function init() {
         iconId: settingsIconId || '',
         hibernate: els.setHibernate.checked,
         muted: Boolean(els.setMuted?.checked),
-        darkMode: Boolean(els.setDarkMode?.checked),
-        trapLinks: Boolean(els.setTrapLinks?.checked),
+        linksInServices: els.setLinksInServices.checked,
+        hideNotificationContent: els.setHideContent.checked,
+        workHoursEnabled: els.setWorkHours.checked,
+        workStart: els.setWorkStart.value || '09:00',
+        workEnd: els.setWorkEnd.value || '18:00',
         proxyEnabled: Boolean(els.setProxyEnabled?.checked),
         proxyHost: els.setProxyHost?.value || '',
         proxyPort: Number(els.setProxyPort?.value) || 0,
@@ -1162,8 +1632,12 @@ async function init() {
         enableTray: Boolean(els.setEnableTray?.checked),
         closeToTray: Boolean(els.setCloseToTray?.checked),
         minimizeToTray: Boolean(els.setMinimizeToTray?.checked),
+        openAtLogin: els.setOpenAtLogin.checked,
+        showNavBar: els.setShowNavBar.checked,
+        hideNotificationContent: els.setHideContentGlobal.checked,
       });
       state.settings = { ...state.settings, ...(next || {}) };
+      updateNavBar();
       closeAppSettings();
     } catch (err) {
       alert(err?.message || 'Falha ao salvar');

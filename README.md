@@ -6,22 +6,30 @@ Em vez de dezenas de abas ou janelas: barra lateral para trocar entre serviços,
 
 ## O que oferece
 
-- **Perfis isolados** — cada serviço guarda a própria sessão
+- **Perfis isolados** — cada serviço guarda a própria sessão, ou compartilha o login de outro (ex.: Gmail + Calendar)
 - **Presets ou URL** — serviços comuns, team ID (Slack) ou endereço customizado
 - **Identidade visual** — nome, cor e ícone por serviço
 - **Split** — dois serviços lado a lado, com divisor ajustável
-- **Hibernação** — descarrega inativos após o tempo configurado (não corta mídia)
+- **Hibernação** — descarrega inativos após o tempo configurado (não corta mídia) e volta na mesma página
+- **Carregamento em segundo plano** — os serviços abrem um por vez ao iniciar, para os badges funcionarem sem clicar em cada um
 - **Badges** — não lidas via recipes (DOM) ou título da página
-- **Tray** — ícone na bandeja, fechar/minimizar para background
-- **Atalhos** — `Ctrl+Tab` troca serviço; `Ctrl+K` busca rápida
-- **Por serviço** — mute, dark mode, links externos, proxy
+- **Não perturbe** — pausa notificações e sons por 1h, 4h, até amanhã ou até reativar (sino na lateral ou bandeja)
+- **Horário de trabalho** — por serviço; fora dele, sem notificações
+- **Links no serviço certo** — um link para outro serviço que você tem no Orbit abre nele
+- **Downloads** — vão para `~/Downloads`, com barra de progresso
+- **Tray e inicialização** — bandeja, fechar/minimizar para background, abrir ao iniciar o sistema
+- **Atalhos** — funcionam com o foco dentro do serviço (veja abaixo)
+- **Por serviço** — mute, zoom, ocultar conteúdo das notificações, links externos, proxy, desativar
+- **Backup** — exporta e importa a lista de serviços e as preferências (sem senhas)
+- **Recuperação** — recarrega sozinho quando a página trava ou a internet cai
 
 ## Uso rápido
 
-- **Adicionar:** botão `+` → preset ou URL → nome/cor → opcionalmente importar cookies do navegador.
-- **Trocar:** clique na lateral, `Ctrl+Tab` ou `Ctrl+K`.
+- **Adicionar:** botão `+` → preset ou URL → nome/cor → perfil novo ou compartilhado com um serviço existente.
+- **Trocar:** clique na lateral, `Ctrl+Tab` ou `Ctrl+Shift+Espaço` (busca rápida).
+- **Zoom:** `Ctrl +`, `Ctrl -`, `Ctrl 0` (lembrado por serviço). **Navegar:** `Alt+←` / `Alt+→`, `Ctrl+R`; ou ligue a barra de navegação nas configurações do app.
 - **Split:** com um serviço ativo, botão direito noutro → **Abrir em split**. Arraste a linha do meio para ajustar. **Sair do split** no menu de contexto. Focar outro serviço (ou criar um novo) não desfaz o split — o par continua na lateral.
-- **Configurar / hibernar / limpar / remover:** menu de contexto no serviço.
+- **Configurar / limpar / desativar / remover:** menu de contexto no serviço.
 
 Dados do usuário: `~/.config/orbit-space/`.
 

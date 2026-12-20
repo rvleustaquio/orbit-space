@@ -1,6 +1,3 @@
-const fs = require('fs');
-const path = require('path');
-
 const whatsapp = require('./whatsapp');
 const gmail = require('./gmail');
 const telegram = require('./telegram');
@@ -28,21 +25,6 @@ function hasRecipeBadge(presetId) {
   return Boolean(getRecipe(presetId)?.getBadgeCode);
 }
 
-function getDarkModeCss(presetId) {
-  const recipe = getRecipe(presetId);
-  if (!recipe) return '';
-  if (typeof recipe.darkModeCss === 'string' && recipe.darkModeCss.trim()) {
-    return recipe.darkModeCss;
-  }
-  const cssPath = path.join(__dirname, `${presetId}.darkmode.css`);
-  try {
-    if (fs.existsSync(cssPath)) return fs.readFileSync(cssPath, 'utf8');
-  } catch {
-    /* ignore */
-  }
-  return '';
-}
-
 /** Public recipe meta for renderer (which presets have DOM badges). */
 function listRecipeMeta() {
   return Object.keys(RECIPES).map((id) => ({
@@ -55,6 +37,5 @@ module.exports = {
   RECIPES,
   getRecipe,
   hasRecipeBadge,
-  getDarkModeCss,
   listRecipeMeta,
 };
