@@ -68,6 +68,7 @@ contextBridge.exposeInMainWorld('orbit', {
     return () => ipcRenderer.removeListener('ui:overlay', handler);
   },
   onShortcut: (cb) => on('ui:shortcut', cb),
+  onFind: (cb) => on('ui:find', cb),
   onSilenceUpdated: (cb) => on('silence:updated', cb),
   onDownloadsUpdated: (cb) => on('downloads:updated', cb),
   onMemoryWarning: (cb) => on('orbit:memory-warning', cb),

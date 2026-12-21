@@ -136,6 +136,48 @@
         </button>
         <span id="nav-url" class="nav-url"></span>
       </div>
+      <div id="find-bar" class="find-bar" role="search" hidden>
+        <label for="find-input" class="sr-only">Buscar na página</label>
+        <input
+          id="find-input"
+          class="find-input"
+          type="search"
+          placeholder="Buscar na página"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <span id="find-count" class="find-count"></span>
+        <button id="find-prev" class="nav-btn" type="button" title="Anterior (Shift+Enter)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="m3 10 5-5 5 5"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+        <button id="find-next" class="nav-btn" type="button" title="Próximo (Enter)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="m3 6 5 5 5-5"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+        <button id="find-close" class="nav-btn" type="button" title="Fechar (Esc)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="m4 4 8 8M12 4l-8 8"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+      </div>
       <div id="notice-bar" class="notice-bar" role="status" hidden>
         <span id="notice-text" class="notice-text"></span>
         <div id="notice-actions" class="notice-actions"></div>

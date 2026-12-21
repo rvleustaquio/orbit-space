@@ -95,7 +95,7 @@ Armadilha já corrigida: `service:add` **não** deve chamar `clearSplit()`.
 
 - Link (`window.open` ou navegação para outro host) cujo host é **exatamente** o da URL de outro serviço abre nesse serviço (`serviceForUrl` → `service:open-url`). Mesmo host do serviço de origem nunca roteia. Mais de um candidato só resolve dentro do mesmo perfil; senão vai para o navegador (evita conta errada). Com `linksInServices: false` no serviço de origem, esses links também vão para o navegador padrão. Qualquer outro link externo (popup ou navegação para outro site) sempre abre no navegador padrão.
 - Downloads: salvos direto em `~/Downloads` (nome único), barra `#downloads-bar` no rodapé do stage com progresso/cancelar/abrir/mostrar na pasta, progresso na taskbar, notificação nativa ao concluir.
-- Barras (`#nav-bar`, `#notice-bar`, `#downloads-bar`) ficam **no fluxo** do `.stage` (flex column), nunca sobre o webview.
+- Barras (`#nav-bar`, `#find-bar`, `#notice-bar`, `#downloads-bar`) ficam **no fluxo** do `.stage` (flex column), nunca sobre o webview.
 
 ## Settings relevantes
 
@@ -114,6 +114,8 @@ Capturados com `before-input-event` na janela **e** em cada webview (teclas digi
 - `Ctrl/Cmd+Shift+Espaço` — quick switch. **Não usar `Ctrl+K`**: Slack, Discord, Gmail e GitHub usam para a própria busca.
 - `Ctrl +` / `Ctrl -` / `Ctrl 0` — zoom do serviço (persistido sem broadcast, reaplicado em `did-finish-load`).
 - `Ctrl+R` / `F5` recarregar, `Ctrl+Shift+R` sem cache, `Alt+←` / `Alt+→` voltar/avançar.
+- `Ctrl+F` — busca na página do serviço focado (`ui:find` → `#find-bar` no renderer, `webview.findInPage`). Enter/Shift+Enter próximo/anterior, Esc fecha. Fecha sozinha ao trocar de serviço ou navegar.
+- Menu de contexto dentro do serviço (`context-menu` do webview no main): só aparece com texto selecionado, item “Copiar”. Páginas com menu próprio (cancelam `contextmenu`) não disparam.
 - Testar atalhos: CDP `Input.dispatchKeyEvent` **não** passa pelo `before-input-event`; use `webContents.sendInputEvent` no main.
 
 ## Perfis (sessões)

@@ -81,6 +81,12 @@ const els = {
   navReload: $('#nav-reload'),
   navHome: $('#nav-home'),
   navUrl: $('#nav-url'),
+  findBar: $('#find-bar'),
+  findInput: $('#find-input'),
+  findCount: $('#find-count'),
+  findPrev: $('#find-prev'),
+  findNext: $('#find-next'),
+  findClose: $('#find-close'),
   noticeBar: $('#notice-bar'),
   noticeText: $('#notice-text'),
   noticeActions: $('#notice-actions'),
@@ -136,6 +142,8 @@ let iconSearchTimer = null;
 let iconSearchSeq = 0;
 let resizingSplit = false;
 let quickSwitchIndex = 0;
+/** Service whose page the find bar is searching (null = closed). */
+let findServiceId = null;
 
 function hibernateAfterMs() {
   const sec = Number(state.settings?.hibernationStrategy);
@@ -315,6 +323,12 @@ function createWebview(service) {
   webview.addEventListener('did-fail-load', (e) => {
     if (!e.isMainFrame || e.errorCode === ERR_ABORTED) return;
     scheduleRecovery(service.id);
+  });
+  webview.addEventListener('found-in-page', (e) => {
+    if (findServiceId === service.id) showFindResult(e.result);
+  });
+  webview.addEventListener('did-start-navigation', (e) => {
+    if (e.isMainFrame && !e.isInPlace && findServiceId === service.id) closeFind();
   });
   webview.addEventListener('render-process-gone', () => scheduleRecovery(service.id));
 
@@ -524,6 +538,77 @@ function syncWebviews() {
   refreshMutes();
   updateDisabledView();
   updateNavBar();
+  if (findServiceId && (!isServiceInUse(findServiceId) || !getWebview(findServiceId))) closeFind();
+}
+
+function findWebview() {
+  return findServiceId ? getWebview(findServiceId) : null;
+}
+
+function runFind({ forward = true, again = false } = {}) {
+  const webview = findWebview();
+  const text = els.findInput.value;
+  if (!webview) return;
+  try {
+    if (!text) {
+      webview.stopFindInPage('clearSelection');
+      els.findCount.textContent = '';
+      return;
+    }
+    webview.findInPage(text, { forward, findNext: !again });
+  } catch {
+    /* not ready */
+  }
+}
+
+function showFindResult(result) {
+  if (!result || !els.findInput.value) return;
+  els.findCount.textContent = result.matches
+    ? `${result.activeMatchOrdinal}/${result.matches}`
+    : 'Nenhum resultado';
+}
+
+function openFind(serviceId) {
+  if (document.body.classList.contains('is-overlay')) return;
+  const svc = state.services.find((s) => s.id === serviceId);
+  if (!svc || svc.disabled || !getWebview(serviceId)) return;
+  if (findServiceId && findServiceId !== serviceId) closeFind({ refocus: false });
+  findServiceId = serviceId;
+  els.findBar.hidden = false;
+  els.findInput.focus();
+  els.findInput.select();
+  if (els.findInput.value) runFind();
+}
+
+function closeFind({ refocus = true } = {}) {
+  const webview = findWebview();
+  findServiceId = null;
+  els.findBar.hidden = true;
+  els.findCount.textContent = '';
+  if (!webview) return;
+  try {
+    webview.stopFindInPage('keepSelection');
+    if (refocus) webview.focus();
+  } catch {
+    /* gone */
+  }
+}
+
+function setupFindBar() {
+  els.findInput.addEventListener('input', () => runFind());
+  els.findInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      runFind({ forward: !e.shiftKey, again: true });
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeFind();
+    }
+  });
+  els.findNext.addEventListener('click', () => runFind({ again: true }));
+  els.findPrev.addEventListener('click', () => runFind({ forward: false, again: true }));
+  els.findClose.addEventListener('click', () => closeFind());
+  window.orbit.onFind((serviceId) => openFind(serviceId));
 }
 
 function activeService() {
@@ -1460,6 +1545,7 @@ async function init() {
   setupSplitDivider();
   setupShortcuts();
   setupNavBar();
+  setupFindBar();
   setInterval(runMaintenance, MAINTENANCE_MS);
   setInterval(pollWebviewBadges, BADGE_POLL_MS);
   // Let the focused service load first, then fill in the rest.

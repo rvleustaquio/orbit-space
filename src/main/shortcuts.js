@@ -18,6 +18,7 @@ function shortcutAction(input) {
     if (code === 'Minus' || code === 'NumpadSubtract' || key === '-') return 'zoom-out';
     if (!input.shift && (code === 'Digit0' || code === 'Numpad0')) return 'zoom-reset';
     if (code === 'KeyR') return input.shift ? 'hard-reload' : 'reload';
+    if (code === 'KeyF' && !input.shift) return 'find';
   }
   if (!mod && !input.shift && !input.alt && key === 'F5') return 'reload';
 

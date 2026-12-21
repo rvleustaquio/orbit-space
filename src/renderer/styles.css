@@ -319,7 +319,45 @@ body {
   flex-shrink: 0;
 }
 
+.find-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  height: 36px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
+}
+
+.find-input {
+  width: 260px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.find-input:focus {
+  border-color: var(--text-muted);
+}
+
+.find-count {
+  min-width: 72px;
+  padding: 0 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
+}
+
 .nav-bar[hidden],
+.find-bar[hidden],
 .notice-bar[hidden],
 .downloads-bar[hidden],
 .disabled-view[hidden],

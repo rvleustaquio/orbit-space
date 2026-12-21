@@ -27,7 +27,7 @@ Em vez de dezenas de abas ou janelas: barra lateral para trocar entre serviços,
 
 - **Adicionar:** botão `+` → preset ou URL → nome/cor → perfil novo ou compartilhado com um serviço existente.
 - **Trocar:** clique na lateral, `Ctrl+Tab` ou `Ctrl+Shift+Espaço` (busca rápida).
-- **Zoom:** `Ctrl +`, `Ctrl -`, `Ctrl 0` (lembrado por serviço). **Navegar:** `Alt+←` / `Alt+→`, `Ctrl+R`; ou ligue a barra de navegação nas configurações do app.
+- **Zoom:** `Ctrl +`, `Ctrl -`, `Ctrl 0` (lembrado por serviço). **Navegar:** `Alt+←` / `Alt+→`, `Ctrl+R`; ou ligue a barra de navegação nas configurações do app. **Buscar na página:** `Ctrl+F`. Texto selecionado + botão direito → Copiar.
 - **Split:** com um serviço ativo, botão direito noutro → **Abrir em split**. Arraste a linha do meio para ajustar. **Sair do split** no menu de contexto. Focar outro serviço (ou criar um novo) não desfaz o split — o par continua na lateral.
 - **Configurar / limpar / desativar / remover:** menu de contexto no serviço.
 

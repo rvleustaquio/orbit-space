@@ -243,6 +243,10 @@ function runShortcut(action, serviceId) {
     sendToRenderer('ui:shortcut', action);
     return;
   }
+  if (action === 'find') {
+    if (serviceId) sendToRenderer('ui:find', serviceId);
+    return;
+  }
   const service = config.services.find((s) => s.id === serviceId);
   const wc = service ? webContentsForService(service.id) : null;
   if (!wc) return;
@@ -1015,8 +1019,20 @@ app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() === 'webview') {
     attachWebviewLinkHandlers(contents);
     attachShortcuts(contents);
+    attachTextContextMenu(contents);
   }
 });
+
+/** Pages that draw their own menu cancel `contextmenu`, so this only shows where they don't. */
+function attachTextContextMenu(contents) {
+  contents.on('context-menu', (_event, params) => {
+    if (!params.selectionText || !params.selectionText.trim()) return;
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    Menu.buildFromTemplate([
+      { label: 'Copiar', accelerator: 'CmdOrCtrl+C', click: () => contents.copy() },
+    ]).popup({ window: mainWindow });
+  });
+}
 
 function openFromNotification(serviceId, contents, notificationId) {
   focusMainWindow();
