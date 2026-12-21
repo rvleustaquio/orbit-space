@@ -30,6 +30,7 @@ src/main/          processo main (IPC, config, sessions, menus nativos, tray)
   shortcuts.js     before-input-event → ação
   silence.js       DND global + horário de trabalho por serviço
   downloads.js     downloads em ~/Downloads, progresso para a barra do renderer
+  notifications.js notificações do SO dos serviços (clique → foca serviço)
   autostart.js     abrir ao iniciar (XDG autostart no Linux, --hidden)
   icons.js         busca/fetch de ícones
 src/recipes/       badge DOM por preset
@@ -83,6 +84,8 @@ Armadilha já corrigida: `service:add` **não** deve chamar `clearSplit()`.
 ## Notificações e silêncio
 
 - Guest preload troca `window.Notification` e `ServiceWorkerRegistration.showNotification`, consultando `orbitGuest.policy()` (síncrono, do `orbit:guest-config`).
+- Quem mostra a notificação do SO é o **main** (`notifications.js`, `orbit:notify`): a notificação web do Chromium não entrega o clique de forma confiável no Linux. A página recebe um substituto (EventTarget) e o clique volta como `orbit:notification-event` → `onclick` da página (abre a conversa) + foco na janela e no serviço. Notificações criadas dentro do próprio service worker (push com a página fechada) não passam por aqui.
+- `focusMainWindow` no Linux fixa a janela no topo por ~200ms se o foco não pegar (proteção contra roubo de foco do KWin/GNOME).
 - **Silenciado** (`silence.js`): DND global ativo (`settings.dndUntil`: 0 off, -1 até reativar, ou epoch ms) **ou** fora do horário do serviço (`workHoursEnabled`, `workStart`/`workEnd` "HH:MM", aceita virar a meia-noite). Silenciado = notificação vira stub inerte + áudio mutado **só em segundo plano** (o serviço na tela continua com som).
 - Main recalcula o conjunto a cada 30s e só empurra (`silence:updated` + `orbit:guest-settings`) quando muda.
 - Ocultar conteúdo: `service.hideNotificationContent` ou `settings.hideNotificationContent` → título = nome do serviço, corpo “Nova notificação”, sem ícone/imagem.

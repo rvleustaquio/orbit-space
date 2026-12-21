@@ -9,9 +9,16 @@ let guestConfig = null;
 
 try {
   contextBridge.exposeInMainWorld('orbitGuest', {
-    notificationClick: () => {
+    notify: (payload) => {
       try {
-        ipcRenderer.send('orbit:notification-click');
+        ipcRenderer.send('orbit:notify', payload);
+      } catch {
+        /* ignore */
+      }
+    },
+    closeNotification: (id) => {
+      try {
+        ipcRenderer.send('orbit:notify-close', id);
       } catch {
         /* ignore */
       }
@@ -31,7 +38,9 @@ const HOOK = `
 (function () {
   const Native = window.Notification;
   if (!Native || Native.__orbitHooked) return;
-  const live = (window.__orbitNotifications = window.__orbitNotifications || new Set());
+  // id → page-side Notification stand-in; the OS popup itself is shown by the main process.
+  const live = (window.__orbitNotifications = window.__orbitNotifications || new Map());
+  let seq = 0;
   const policy = () => {
     try {
       return (window.orbitGuest && window.orbitGuest.policy()) || {};
@@ -47,35 +56,96 @@ const HOOK = `
     delete opts.image;
     return [p.serviceName || 'Orbit Space', opts];
   };
-  // Silenced: hand back an inert object so the page's own code keeps working.
-  const stub = (title, options) => {
-    const t = new EventTarget();
-    return Object.assign(t, {
+  const absolute = (url) => {
+    try {
+      return url ? new URL(String(url), location.href).href : '';
+    } catch (e) {
+      return '';
+    }
+  };
+  // blob: URLs only exist inside this page, so the main process gets a data: URL instead.
+  const iconFor = (url) => {
+    if (!url.startsWith('blob:')) return Promise.resolve(url);
+    return fetch(url)
+      .then((r) => r.blob())
+      .then(
+        (blob) =>
+          new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => resolve('');
+            reader.readAsDataURL(blob);
+          })
+      )
+      .catch(() => '');
+  };
+  const send = (id, title, options) => {
+    const o = options || {};
+    iconFor(absolute(o.icon || o.image)).then((icon) => {
+      try {
+        window.orbitGuest.notify({
+          id,
+          title: String(title || ''),
+          body: String(o.body || ''),
+          icon,
+          silent: Boolean(o.silent),
+        });
+      } catch (e) {}
+    });
+  };
+  const fire = (n, type) => {
+    const ev = new Event(type);
+    try {
+      n.dispatchEvent(ev);
+      const handler = n['on' + type];
+      if (typeof handler === 'function') handler.call(n, ev);
+    } catch (e) {}
+  };
+  const standIn = (title, options, id) => {
+    const o = options || {};
+    const n = Object.assign(new EventTarget(), {
       title: String(title || ''),
-      body: '',
-      tag: (options && options.tag) || '',
-      data: (options && options.data) || null,
+      body: String(o.body || ''),
+      tag: o.tag || '',
+      icon: o.icon || '',
+      data: o.data === undefined ? null : o.data,
+      silent: Boolean(o.silent),
       onclick: null,
       onclose: null,
       onshow: null,
       onerror: null,
-      close() {},
+      close() {
+        if (!id || !live.has(id)) return;
+        live.delete(id);
+        try {
+          window.orbitGuest.closeNotification(id);
+        } catch (e) {}
+        fire(n, 'close');
+      },
     });
+    return n;
+  };
+  window.__orbitNotificationEvent = function (id, type) {
+    const n = live.get(id);
+    if (!n) return;
+    if (type === 'close') live.delete(id);
+    fire(n, type);
   };
   const Wrapped = function Notification(title, options) {
     const p = policy();
-    if (p.silenced) return stub(title, options);
+    // Silenced: hand back an inert object so the page's own code keeps working.
+    if (p.silenced) return standIn(title, options, '');
     const [t, o] = masked(p, title, options);
-    const n = new Native(t, o);
-    live.add(n);
-    try {
-      n.addEventListener('close', () => live.delete(n));
-      n.addEventListener('click', () => {
-        try {
-          window.orbitGuest && window.orbitGuest.notificationClick();
-        } catch (e) {}
-      });
-    } catch (e) {}
+    const id = 'n' + Date.now().toString(36) + '-' + seq++;
+    const n = standIn(title, options, id);
+    if (o && o.tag) {
+      for (const other of Array.from(live.values())) {
+        if (other.tag === o.tag) other.close();
+      }
+    }
+    live.set(id, n);
+    send(id, t, o);
+    setTimeout(() => fire(n, 'show'), 0);
     return n;
   };
   Wrapped.prototype = Native.prototype;
@@ -98,23 +168,18 @@ const HOOK = `
 
   const SWR = window.ServiceWorkerRegistration;
   if (SWR && SWR.prototype.showNotification && !SWR.prototype.__orbitHooked) {
-    const original = SWR.prototype.showNotification;
     SWR.prototype.showNotification = function (title, options) {
       const p = policy();
       if (p.silenced) return Promise.resolve();
       const [t, o] = masked(p, title, options);
-      return original.call(this, t, o);
+      send('sw' + Date.now().toString(36) + '-' + seq++, t, o);
+      return Promise.resolve();
     };
     SWR.prototype.__orbitHooked = true;
   }
 
   window.__orbitClearNotifications = function () {
-    for (const n of live) {
-      try {
-        n.close();
-      } catch (e) {}
-    }
-    live.clear();
+    for (const n of Array.from(live.values())) n.close();
     try {
       navigator.serviceWorker.getRegistrations().then((regs) => {
         for (const reg of regs) {
@@ -237,3 +302,18 @@ function clearNotifications() {
 }
 
 ipcRenderer.on('orbit:clear-notifications', clearNotifications);
+
+ipcRenderer.on('orbit:notification-event', (_e, payload) => {
+  const id = JSON.stringify(String(payload?.id || ''));
+  const type = payload?.type === 'close' ? '"close"' : '"click"';
+  try {
+    webFrame
+      .executeJavaScript(
+        `window.__orbitNotificationEvent && window.__orbitNotificationEvent(${id}, ${type})`,
+        true
+      )
+      .catch(() => {});
+  } catch {
+    /* ignore */
+  }
+});

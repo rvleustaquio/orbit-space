@@ -27,6 +27,7 @@ const { searchIcons, fetchIconsSvg } = require('./icons');
 const { getRecipe, listRecipeMeta } = require('../recipes');
 const { createOrUpdateTray, destroyTray } = require('./tray');
 const downloads = require('./downloads');
+const notifications = require('./notifications');
 const { applyOpenAtLogin, startedHidden } = require('./autostart');
 const { shortcutAction } = require('./shortcuts');
 const { isDndActive, isSilenced, tomorrowMorning } = require('./silence');
@@ -367,6 +368,17 @@ function focusMainWindow() {
     mainWindow.moveTop();
   } catch {
     /* ignore */
+  }
+  // KWin/GNOME focus-stealing prevention may only flash the taskbar; briefly pinning on top
+  // gets the window raised and focused.
+  if (process.platform === 'linux' && !mainWindow.isFocused()) {
+    mainWindow.setAlwaysOnTop(true);
+    mainWindow.focus();
+    setTimeout(() => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      mainWindow.setAlwaysOnTop(false);
+      mainWindow.focus();
+    }, 200);
   }
 }
 
@@ -765,6 +777,7 @@ function registerIpc() {
     config.services.splice(idx, 1);
     delete badges[serviceId];
     recipeBadgeSources.delete(serviceId);
+    notifications.closeService(serviceId);
     applyDockBadge();
     if (config.split && (config.split.leftId === serviceId || config.split.rightId === serviceId)) {
       const other = config.split.leftId === serviceId ? config.split.rightId : config.split.leftId;
@@ -785,6 +798,7 @@ function registerIpc() {
   ipcMain.handle('service:select', (_e, serviceId) => {
     if (!config.services.find((s) => s.id === serviceId)) return false;
     sendToService(serviceId, 'orbit:clear-notifications');
+    notifications.closeService(serviceId);
     // Keep split mounted when focusing another service — only "Sair do split" clears it.
     if (config.activeServiceId === serviceId) return true;
     config.activeServiceId = serviceId;
@@ -872,6 +886,7 @@ function registerIpc() {
     if (!service) return null;
     service.disabled = Boolean(disabled);
     if (service.disabled) {
+      notifications.closeService(id);
       const next = { ...badges };
       delete next[id];
       badges = next;
@@ -1003,10 +1018,13 @@ app.on('web-contents-created', (_event, contents) => {
   }
 });
 
-ipcMain.on('orbit:notification-click', (event) => {
-  const serviceId = serviceIdForContents(event.sender);
+function openFromNotification(serviceId, contents, notificationId) {
   focusMainWindow();
-  event.sender.send('orbit:clear-notifications');
+  if (!contents.isDestroyed()) {
+    contents.send('orbit:notification-event', { id: notificationId, type: 'click' });
+    contents.send('orbit:clear-notifications');
+  }
+  notifications.closeService(serviceId);
   if (serviceId && config?.services?.some((s) => s.id === serviceId)) {
     if (config.activeServiceId !== serviceId) {
       config.activeServiceId = serviceId;
@@ -1017,6 +1035,17 @@ ipcMain.on('orbit:notification-click', (event) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('orbit:notification-open', serviceId || null);
   }
+}
+
+ipcMain.on('orbit:notify', (event, payload) => {
+  const serviceId = serviceIdForContents(event.sender);
+  const service = config?.services?.find((s) => s.id === serviceId);
+  if (!service || service.disabled || isSilenced(service, config.settings)) return;
+  notifications.show(event.sender, serviceId, payload, openFromNotification).catch(() => {});
+});
+
+ipcMain.on('orbit:notify-close', (event, id) => {
+  notifications.closeOne(event.sender, id);
 });
 
 ipcMain.on('orbit:badge', (event, payload) => {
