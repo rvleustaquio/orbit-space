@@ -29,7 +29,8 @@ src/main/          processo main (IPC, config, sessions, menus nativos, tray)
   tray.js          bandeja do sistema (+ submenu Não perturbe)
   shortcuts.js     before-input-event → ação
   silence.js       DND global + horário de trabalho por serviço
-  downloads.js     downloads em ~/Downloads, progresso para a barra do renderer
+  downloads.js     downloads (diálogo "salvar como" ou direto em ~/Downloads), progresso
+                   para a barra do renderer
   notifications.js notificações do SO dos serviços (clique → foca serviço)
   autostart.js     abrir ao iniciar (XDG autostart no Linux, --hidden)
   icons.js         busca/fetch de ícones
@@ -94,12 +95,12 @@ Armadilha já corrigida: `service:add` **não** deve chamar `clearSplit()`.
 ## Links e downloads
 
 - Link (`window.open` ou navegação para outro host) cujo host é **exatamente** o da URL de outro serviço abre nesse serviço (`serviceForUrl` → `service:open-url`). Mesmo host do serviço de origem nunca roteia. Mais de um candidato só resolve dentro do mesmo perfil; senão vai para o navegador (evita conta errada). Com `linksInServices: false` no serviço de origem, esses links também vão para o navegador padrão. Qualquer outro link externo (popup ou navegação para outro site) sempre abre no navegador padrão.
-- Downloads: salvos direto em `~/Downloads` (nome único), barra `#downloads-bar` no rodapé do stage com progresso/cancelar/abrir/mostrar na pasta, progresso na taskbar, notificação nativa ao concluir.
+- Downloads: com `settings.askDownloadLocation` (default true) o Electron abre o diálogo nativo (`setSaveDialogOptions`) na última pasta escolhida (`settings.lastDownloadDir`, persistido sem broadcast); a entrada só entra na barra depois de escolher o caminho, e cancelar não deixa rastro. Desligado: salvos direto em `~/Downloads` (nome único). Barra `#downloads-bar` no rodapé do stage com progresso/cancelar/abrir/mostrar na pasta, progresso na taskbar, notificação nativa ao concluir.
 - Barras (`#nav-bar`, `#find-bar`, `#notice-bar`, `#downloads-bar`) ficam **no fluxo** do `.stage` (flex column), nunca sobre o webview.
 
 ## Settings relevantes
 
-**App:** `startMaximized`, `hibernationStrategy`, `enableTray`, `closeToTray`, `minimizeToTray`, `openAtLogin`, `showNavBar`, `hideNotificationContent`, `dndUntil`.
+**App:** `startMaximized`, `hibernationStrategy`, `enableTray`, `closeToTray`, `minimizeToTray`, `openAtLogin`, `showNavBar`, `hideNotificationContent`, `askDownloadLocation`, `lastDownloadDir`, `dndUntil`.
 
 **Serviço:** `muted`, `linksInServices` (default true), `disabled`, `zoom` (0.5–2.5), `hideNotificationContent`, `workHoursEnabled`/`workStart`/`workEnd`, `proxyEnabled` + host/port/user/password, spellcheck, ícone/cor.
 

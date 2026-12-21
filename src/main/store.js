@@ -16,6 +16,9 @@ const DEFAULT_SETTINGS = {
   openAtLogin: false,
   showNavBar: false,
   hideNotificationContent: false,
+  askDownloadLocation: true,
+  // Last folder picked in the save dialog ('' = ~/Downloads).
+  lastDownloadDir: '',
   // 0 = off, -1 = until turned off, otherwise epoch ms.
   dndUntil: 0,
 };
@@ -47,6 +50,8 @@ function normalizeSettings(settings) {
     openAtLogin: Boolean(src.openAtLogin),
     showNavBar: Boolean(src.showNavBar),
     hideNotificationContent: Boolean(src.hideNotificationContent),
+    askDownloadLocation: src.askDownloadLocation !== false,
+    lastDownloadDir: typeof src.lastDownloadDir === 'string' ? src.lastDownloadDir : '',
     dndUntil: normalizeDndUntil(src.dndUntil),
   };
 }

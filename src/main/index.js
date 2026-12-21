@@ -1097,6 +1097,15 @@ app.whenReady().then(() => {
         mainWindow.setProgressBar(downloads.overallProgress());
       }
     },
+    options: () => ({
+      ask: config.settings?.askDownloadLocation !== false,
+      dir: config.settings?.lastDownloadDir || '',
+    }),
+    onDir: (dir) => {
+      if (config.settings.lastDownloadDir === dir) return;
+      config.settings.lastDownloadDir = dir;
+      persist();
+    },
   });
   sessions.setDownloadHandler((_event, item, wc) => {
     downloads.handleWillDownload(item, serviceIdForContents(wc));

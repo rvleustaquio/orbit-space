@@ -104,6 +104,7 @@ const els = {
   setWorkEnd: $('#set-work-end'),
   setOpenAtLogin: $('#set-open-at-login'),
   setShowNavBar: $('#set-show-nav-bar'),
+  setAskDownload: $('#set-ask-download'),
   setHideContentGlobal: $('#set-hide-content-global'),
   btnExportConfig: $('#btn-export-config'),
   btnImportConfig: $('#btn-import-config'),
@@ -1410,6 +1411,7 @@ async function openAppSettings() {
   if (els.setMinimizeToTray) els.setMinimizeToTray.checked = Boolean(settings?.minimizeToTray);
   els.setOpenAtLogin.checked = Boolean(settings?.openAtLogin);
   els.setShowNavBar.checked = Boolean(settings?.showNavBar);
+  els.setAskDownload.checked = settings?.askDownloadLocation !== false;
   els.setHideContentGlobal.checked = Boolean(settings?.hideNotificationContent);
   pushOverlay();
   els.modalAppSettings.showModal();
@@ -1720,6 +1722,7 @@ async function init() {
         minimizeToTray: Boolean(els.setMinimizeToTray?.checked),
         openAtLogin: els.setOpenAtLogin.checked,
         showNavBar: els.setShowNavBar.checked,
+        askDownloadLocation: els.setAskDownload.checked,
         hideNotificationContent: els.setHideContentGlobal.checked,
       });
       state.settings = { ...state.settings, ...(next || {}) };

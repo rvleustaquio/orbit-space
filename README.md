@@ -16,7 +16,7 @@ Em vez de dezenas de abas ou janelas: barra lateral para trocar entre serviços,
 - **Não perturbe** — pausa notificações e sons por 1h, 4h, até amanhã ou até reativar (sino na lateral ou bandeja)
 - **Horário de trabalho** — por serviço; fora dele, sem notificações
 - **Links no serviço certo** — um link para outro serviço que você tem no Orbit abre nele
-- **Downloads** — vão para `~/Downloads`, com barra de progresso
+- **Downloads** — pergunta onde salvar (ou vai direto para `~/Downloads`, nas configurações), com barra de progresso
 - **Tray e inicialização** — bandeja, fechar/minimizar para background, abrir ao iniciar o sistema
 - **Atalhos** — funcionam com o foco dentro do serviço (veja abaixo)
 - **Por serviço** — mute, zoom, ocultar conteúdo das notificações, links externos, proxy, desativar
