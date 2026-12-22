@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('orbit', {
     ipcRenderer.invoke('webview:register', { serviceId, webContentsId }),
   removeService: (id) => ipcRenderer.invoke('service:remove', id),
   selectService: (id) => ipcRenderer.invoke('service:select', id),
+  reorderServices: (ids) => ipcRenderer.invoke('services:reorder', ids),
   clearServiceData: (id) => ipcRenderer.invoke('service:clear-data', id),
   updateServiceSettings: (payload) => ipcRenderer.invoke('service:update-settings', payload),
   listSpellcheckLanguages: () => ipcRenderer.invoke('spellcheck:languages'),
@@ -41,7 +42,13 @@ contextBridge.exposeInMainWorld('orbit', {
   importConfig: () => ipcRenderer.invoke('config:import'),
   splitWith: (serviceId) => ipcRenderer.invoke('split:with', serviceId),
   clearSplit: () => ipcRenderer.invoke('split:clear'),
-  setSplitRatio: (ratio) => ipcRenderer.invoke('split:ratio', ratio),
+  getCredentialsSummary: (serviceId) => ipcRenderer.invoke('credentials:summary', serviceId),
+  setCredentials: (id, username, password) =>
+    ipcRenderer.invoke('credentials:set', { id, username, password }),
+  clearCredentials: (serviceId) => ipcRenderer.invoke('credentials:clear', serviceId),
+  removeFromSplit: (serviceId) => ipcRenderer.invoke('split:remove', serviceId),
+  setSplit: (ids, focusId) => ipcRenderer.invoke('split:set', { ids, focusId }),
+  setSplitRatio: (ratios) => ipcRenderer.invoke('split:ratio', ratios),
   onConfigUpdated: (cb) => {
     const handler = (_e, data) => cb(data);
     ipcRenderer.on('config:updated', handler);

@@ -9,6 +9,7 @@ const RECOVERY_DELAYS_MS = [2000, 5000, 15000, 30000, 60000];
 const RECOVERY_WINDOW_MS = 10 * 60 * 1000;
 // Chromium ERR_ABORTED: a navigation replaced by another (or sent to the browser).
 const ERR_ABORTED = -3;
+const SPLIT_MAX = 4;
 const HIBERNATE_ICON = `<svg width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M5.6 1.2A3.2 3.2 0 1 0 6.8 5.2 2.4 2.4 0 0 1 5.6 1.2Z" fill="currentColor"/></svg>`;
 const PREFERRED_LANGS = new Set(['pt-BR', 'en-US']);
 
@@ -17,6 +18,8 @@ const els = {
   empty: $('#empty'),
   viewsRoot: $('#views-root'),
   splitDivider: $('#split-divider'),
+  splitDividerRow: $('#split-divider-row'),
+  splitDrop: $('#split-drop'),
   btnAdd: $('#btn-add'),
   btnEmptyAdd: $('#btn-empty-add'),
   modal: $('#modal-add'),
@@ -55,6 +58,11 @@ const els = {
   setProxyPort: $('#set-proxy-port'),
   setProxyUser: $('#set-proxy-user'),
   setProxyPassword: $('#set-proxy-password'),
+  credentialsHint: $('#credentials-hint'),
+  credentialsFields: $('#credentials-fields'),
+  setLoginUser: $('#set-login-user'),
+  setLoginPassword: $('#set-login-password'),
+  btnClearLogin: $('#btn-clear-login'),
   setSpellcheck: $('#set-spellcheck'),
   spellLangs: $('#spellcheck-langs'),
   spellLangsField: $('#spellcheck-langs-field'),
@@ -68,6 +76,7 @@ const els = {
   setEnableTray: $('#set-enable-tray'),
   setCloseToTray: $('#set-close-to-tray'),
   setMinimizeToTray: $('#set-minimize-to-tray'),
+  trayOptions: $('#tray-options'),
   btnCloseAppSettings: $('#btn-close-app-settings'),
   btnCancelAppSettings: $('#btn-cancel-app-settings'),
   modalQuickSwitch: $('#modal-quick-switch'),
@@ -247,15 +256,19 @@ function getWebview(serviceId) {
   return els.viewsRoot.querySelector(`webview[data-service-id="${serviceId}"]`);
 }
 
+/** @returns {{ ids: string[], ratio: number, rowRatio: number } | null} */
 function splitIds() {
   const split = state.split;
-  if (!split) return null;
-  return { leftId: split.leftId, rightId: split.rightId, ratio: Number(split.ratio) || 0.5 };
+  if (!split || !Array.isArray(split.ids) || split.ids.length < 2) return null;
+  return {
+    ids: split.ids,
+    ratio: Number(split.ratio) || 0.5,
+    rowRatio: Number(split.rowRatio) || 0.5,
+  };
 }
 
 function isInSplit(serviceId) {
-  const split = splitIds();
-  return Boolean(split && (split.leftId === serviceId || split.rightId === serviceId));
+  return Boolean(splitIds()?.ids.includes(serviceId));
 }
 
 /** On screen right now: focused service, or both panes when split is visible. Never hibernate these. */
@@ -337,6 +350,7 @@ function createWebview(service) {
 
   els.viewsRoot.appendChild(webview);
   if (els.splitDivider) els.viewsRoot.appendChild(els.splitDivider);
+  if (els.splitDividerRow) els.viewsRoot.appendChild(els.splitDividerRow);
   applyWebviewMute(webview, service);
   return webview;
 }
@@ -450,38 +464,39 @@ function setWebviewVisible(serviceId, visible) {
   if (!webview) return;
   webview.classList.toggle('is-active', visible);
   webview.classList.toggle('is-hidden', !visible);
-  webview.classList.remove('is-split-left', 'is-split-right');
+  delete webview.dataset.splitSlot;
 }
 
 function activeInSplit() {
-  const split = splitIds();
-  return Boolean(
-    split && (state.activeServiceId === split.leftId || state.activeServiceId === split.rightId)
-  );
+  return isInSplit(state.activeServiceId);
+}
+
+/** Pane geometry lives in CSS (`.split-nN > [data-split-slot]`), driven by these vars. */
+function setSplitGeometry(el, count, ratio, rowRatio) {
+  el.classList.remove('split-n2', 'split-n3', 'split-n4');
+  if (count >= 2) el.classList.add(`split-n${count}`);
+  el.style.setProperty('--split-ratio', String(ratio));
+  el.style.setProperty('--split-row', String(rowRatio));
 }
 
 function applySplitLayout() {
   const split = splitIds();
   const showSplit = activeInSplit();
-  const ratio = split?.ratio ?? 0.5;
+  const count = showSplit ? split.ids.length : 0;
   els.viewsRoot.classList.toggle('is-split', showSplit);
-  els.viewsRoot.style.setProperty('--split-ratio', String(ratio));
-  if (els.splitDivider) {
-    els.splitDivider.hidden = !showSplit;
-  }
+  setSplitGeometry(els.viewsRoot, count, split?.ratio ?? 0.5, split?.rowRatio ?? 0.5);
+  if (els.splitDivider) els.splitDivider.hidden = !showSplit;
+  if (els.splitDividerRow) els.splitDividerRow.hidden = count < 3;
 
   for (const node of els.viewsRoot.querySelectorAll('webview')) {
-    node.classList.remove('is-split-left', 'is-split-right');
-    if (!showSplit) continue;
-    if (node.dataset.serviceId === split.leftId) {
-      node.classList.add('is-split-left');
-      node.classList.add('is-active');
-      node.classList.remove('is-hidden');
-    } else if (node.dataset.serviceId === split.rightId) {
-      node.classList.add('is-split-right');
-      node.classList.add('is-active');
-      node.classList.remove('is-hidden');
+    const slot = showSplit ? split.ids.indexOf(node.dataset.serviceId) : -1;
+    if (slot === -1) {
+      delete node.dataset.splitSlot;
+      continue;
     }
+    node.dataset.splitSlot = String(slot);
+    node.classList.add('is-active');
+    node.classList.remove('is-hidden');
   }
 }
 
@@ -518,7 +533,7 @@ function syncWebviews() {
       getWebview(service.id)?.remove();
       continue;
     }
-    const inSplit = Boolean(split) && (service.id === split.leftId || service.id === split.rightId);
+    const inSplit = Boolean(split?.ids.includes(service.id));
     const wantVisible = showSplit ? inSplit : service.id === state.activeServiceId;
     // Create on demand when in use; keep already-mounted ones via shouldKeepLoaded.
     if (wantVisible || shouldKeepLoaded(service, now)) {
@@ -843,8 +858,7 @@ function applyBackgroundThrottling(webview, throttle) {
 }
 
 function updateSplitFocus(activeId) {
-  const split = splitIds();
-  const inSplit = Boolean(split) && (activeId === split.leftId || activeId === split.rightId);
+  const inSplit = isInSplit(activeId);
   const pair = els.list.querySelector('.service-btn.is-split-pair');
   if (pair) {
     pair.classList.toggle('active', inSplit);
@@ -903,13 +917,20 @@ function bindServiceTarget(el, serviceId) {
   });
 }
 
-function createHalf(service, side, focused) {
+const SPLIT_SLOT_NAMES = {
+  2: ['esquerda', 'direita'],
+  3: ['esquerda', 'direita em cima', 'direita embaixo'],
+  4: ['esquerda em cima', 'direita em cima', 'esquerda embaixo', 'direita embaixo'],
+};
+
+function createHalf(service, slot, count, focused) {
   const half = document.createElement('span');
-  half.className = `split-half split-half-${side}` + (focused ? ' is-focused' : '');
+  half.className = 'split-half' + (focused ? ' is-focused' : '');
   half.dataset.id = service.id;
-  half.dataset.side = side;
+  half.dataset.splitSlot = String(slot);
+  half.draggable = true;
   half.style.setProperty('--svc-color', service.color || '#6B7280');
-  half.title = `${service.name} (${side === 'left' ? 'esquerda' : 'direita'})`;
+  half.title = `${service.name} (${SPLIT_SLOT_NAMES[count]?.[slot] || ''})`;
   half.setAttribute('role', 'button');
   half.tabIndex = -1;
 
@@ -931,44 +952,22 @@ function createHalf(service, side, focused) {
   return half;
 }
 
+/** One sidebar control for the whole split, drawn in the same 2 / 3 / 4-pane layout as the stage. */
 function createSplitPairButton(split) {
-  const left = state.services.find((s) => s.id === split.leftId);
-  const right = state.services.find((s) => s.id === split.rightId);
-  if (!left || !right) return null;
+  const members = split.ids.map((id) => state.services.find((s) => s.id === id));
+  if (members.some((s) => !s)) return null;
 
-  const focused = state.activeServiceId === left.id || state.activeServiceId === right.id;
+  const focused = split.ids.includes(state.activeServiceId);
   const btn = document.createElement('div');
-  btn.className = 'service-btn is-split-pair' + (focused ? ' active' : '');
+  btn.className = `service-btn is-split-pair split-n${members.length}` + (focused ? ' active' : '');
   btn.setAttribute('role', 'group');
-  btn.setAttribute('aria-label', `Split: ${left.name} e ${right.name}`);
-  btn.title = `${left.name} | ${right.name}`;
-  btn.dataset.splitLeft = left.id;
-  btn.dataset.splitRight = right.id;
+  btn.setAttribute('aria-label', `Split: ${members.map((s) => s.name).join(', ')}`);
+  btn.title = members.map((s) => s.name).join(' | ');
+  btn.dataset.splitIds = split.ids.join(',');
 
-  btn.append(
-    createHalf(left, 'left', state.activeServiceId === left.id),
-    createHalf(right, 'right', state.activeServiceId === right.id)
-  );
-
-  btn.addEventListener('contextmenu', (e) => {
-    if (e.target.closest('.split-half')) return;
-    e.preventDefault();
-    const rect = btn.getBoundingClientRect();
-    const serviceId = e.clientX < rect.left + rect.width / 2 ? left.id : right.id;
-    handleContextMenu(serviceId, e.clientX, e.clientY);
+  members.forEach((svc, slot) => {
+    btn.append(createHalf(svc, slot, members.length, state.activeServiceId === svc.id));
   });
-  btn.addEventListener('click', (e) => {
-    if (e.target.closest('.split-half')) return;
-    const rect = btn.getBoundingClientRect();
-    const serviceId = e.clientX < rect.left + rect.width / 2 ? left.id : right.id;
-    touch(serviceId);
-    state.activeServiceId = serviceId;
-    updateSplitFocus(serviceId);
-    window.orbit.selectService(serviceId).catch((err) => {
-      alert(err?.message || 'Falha ao abrir serviço');
-    });
-  });
-
   return btn;
 }
 
@@ -1004,6 +1003,171 @@ function createServiceButton(svc) {
   return btn;
 }
 
+/** Ids a sidebar item stands for: one service, or every pane of the split. */
+function unitIds(el) {
+  return el.dataset.splitIds ? el.dataset.splitIds.split(',') : [el.dataset.id];
+}
+
+/** @type {string[] | null} */
+let dragUnit = null;
+/** The one service being dragged (a split pane's quadrant drags just that pane). */
+let dragServiceId = null;
+
+function serviceName(id) {
+  return state.services.find((s) => s.id === id)?.name || '';
+}
+
+/**
+ * Drop zones for the stage while a service is dragged from the sidebar, laid out like the
+ * split they would produce. Zones without `ids` are shown but don't accept the drop.
+ * @returns {{ count: number, zones: { slot: number, label: string, ids?: string[], current?: boolean, add?: boolean }[] } | null}
+ */
+function splitDropPlan() {
+  const dragged = state.services.find((s) => s.id === dragServiceId);
+  if (!dragged || dragged.disabled) return null;
+  const split = splitIds();
+  if (split && activeInSplit()) {
+    const ids = split.ids;
+    const from = ids.indexOf(dragged.id);
+    if (from !== -1) {
+      const zones = ids.map((id, slot) => {
+        if (slot === from) return { slot, label: serviceName(id), current: true };
+        const next = [...ids];
+        next[slot] = dragged.id;
+        next[from] = id;
+        return { slot, label: `Trocar com ${serviceName(id)}`, ids: next };
+      });
+      return { count: ids.length, zones };
+    }
+    const zones = ids.map((id, slot) => {
+      const next = [...ids];
+      next[slot] = dragged.id;
+      return { slot, label: `Substituir ${serviceName(id)}`, ids: next };
+    });
+    if (ids.length < SPLIT_MAX) {
+      zones.push({
+        slot: ids.length,
+        label: 'Adicionar ao split',
+        ids: [...ids, dragged.id],
+        add: true,
+      });
+    }
+    return { count: zones.length, zones };
+  }
+  const active = activeService();
+  if (!active || active.disabled || active.id === dragged.id) return null;
+  return {
+    count: 2,
+    zones: [
+      { slot: 0, label: active.name, current: true },
+      { slot: 1, label: 'Abrir em split', ids: [active.id, dragged.id], add: true },
+    ],
+  };
+}
+
+function showSplitDrop() {
+  const plan = splitDropPlan();
+  if (!plan || !els.splitDrop) return;
+  const split = splitIds();
+  setSplitGeometry(els.splitDrop, plan.count, split?.ratio ?? 0.5, split?.rowRatio ?? 0.5);
+  els.splitDrop.innerHTML = '';
+  const focusId = dragServiceId;
+  for (const zone of plan.zones) {
+    const el = document.createElement('div');
+    el.className =
+      'split-drop-zone' + (zone.current ? ' is-current' : '') + (zone.add ? ' is-add' : '');
+    el.dataset.splitSlot = String(zone.slot);
+    const label = document.createElement('span');
+    label.textContent = zone.label;
+    el.appendChild(label);
+    if (zone.ids) {
+      el.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        el.classList.add('is-over');
+      });
+      el.addEventListener('dragleave', () => el.classList.remove('is-over'));
+      el.addEventListener('drop', (e) => {
+        e.preventDefault();
+        endDrag();
+        window.orbit.setSplit(zone.ids, focusId).catch(() => {});
+      });
+    }
+    els.splitDrop.appendChild(el);
+  }
+  els.splitDrop.hidden = false;
+}
+
+function endDrag() {
+  dragUnit = null;
+  dragServiceId = null;
+  clearDropMarks();
+  for (const el of els.list.querySelectorAll('.is-dragging')) el.classList.remove('is-dragging');
+  if (els.splitDrop) {
+    els.splitDrop.hidden = true;
+    els.splitDrop.innerHTML = '';
+  }
+}
+
+function clearDropMarks() {
+  for (const el of els.list.querySelectorAll('.drop-before, .drop-after')) {
+    el.classList.remove('drop-before', 'drop-after');
+  }
+}
+
+function dropTarget(e) {
+  const el = e.target.closest?.('.service-btn');
+  if (!el || !els.list.contains(el) || !dragUnit) return null;
+  if (unitIds(el).some((id) => dragUnit.includes(id))) return null;
+  const rect = el.getBoundingClientRect();
+  return { el, after: e.clientY > rect.top + rect.height / 2 };
+}
+
+function setupListReorder() {
+  els.list.addEventListener('dragstart', (e) => {
+    const el = e.target.closest?.('.service-btn');
+    if (!el) return;
+    const pane = e.target.closest?.('.split-half');
+    dragUnit = unitIds(el);
+    dragServiceId = pane?.dataset.id || el.dataset.id || null;
+    (pane || el).classList.add('is-dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', dragUnit.join(','));
+    showSplitDrop();
+  });
+  // The source button may be re-rendered mid-drag (broadcast), so clean up at document level.
+  document.addEventListener('dragend', endDrag);
+  els.list.addEventListener('dragover', (e) => {
+    if (!dragUnit) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const target = dropTarget(e);
+    clearDropMarks();
+    if (target) target.el.classList.add(target.after ? 'drop-after' : 'drop-before');
+  });
+  els.list.addEventListener('dragleave', (e) => {
+    if (!els.list.contains(e.relatedTarget)) clearDropMarks();
+  });
+  els.list.addEventListener('drop', (e) => {
+    if (!dragUnit) return;
+    e.preventDefault();
+    const target = dropTarget(e);
+    const moving = dragUnit;
+    endDrag();
+    if (!target) return;
+    const units = [...els.list.querySelectorAll(':scope > .service-btn')]
+      .map(unitIds)
+      .filter((ids) => !ids.some((id) => moving.includes(id)));
+    const targetFirst = unitIds(target.el)[0];
+    const at = units.findIndex((ids) => ids[0] === targetFirst);
+    units.splice(target.after ? at + 1 : at, 0, moving);
+    const ids = units.flat();
+    if (ids.length !== state.services.length) return;
+    if (ids.every((id, i) => id === state.services[i].id)) return;
+    window.orbit.reorderServices(ids).catch(() => {});
+  });
+}
+
 function renderList() {
   els.list.innerHTML = '';
   const hasServices = state.services.length > 0;
@@ -1012,21 +1176,23 @@ function renderList() {
   let splitInserted = false;
 
   for (const svc of state.services) {
-    if (split && (svc.id === split.leftId || svc.id === split.rightId)) {
+    if (split?.ids.includes(svc.id)) {
       if (splitInserted) continue;
       splitInserted = true;
       const pair = createSplitPairButton(split);
       if (pair) els.list.appendChild(pair);
       continue;
     }
-    els.list.appendChild(createServiceButton(svc));
+    const btn = createServiceButton(svc);
+    btn.draggable = true;
+    els.list.appendChild(btn);
   }
 }
 
 function sameSplit(a, b) {
   if (!a && !b) return true;
   if (!a || !b) return false;
-  return a.leftId === b.leftId && a.rightId === b.rightId;
+  return (a.ids || []).join(',') === (b.ids || []).join(',');
 }
 
 function applyState(next) {
@@ -1052,11 +1218,8 @@ function applyState(next) {
       );
     });
   const splitSame = sameSplit(prev.split, nextSplit);
-  const prevInSplit =
-    Boolean(prev.split) &&
-    (prev.activeServiceId === prev.split.leftId || prev.activeServiceId === prev.split.rightId);
-  const nextInSplit =
-    Boolean(nextSplit) && (nextActive === nextSplit.leftId || nextActive === nextSplit.rightId);
+  const prevInSplit = Boolean(prev.split?.ids?.includes(prev.activeServiceId));
+  const nextInSplit = Boolean(nextSplit?.ids?.includes(nextActive));
   const onlyFocusChanged =
     servicesSame &&
     splitSame &&
@@ -1123,6 +1286,7 @@ async function handleContextMenu(serviceId, x, y) {
   if (action === 'settings') await openSettings(serviceId);
   else if (action === 'split') await window.orbit.splitWith(serviceId);
   else if (action === 'unsplit') await window.orbit.clearSplit();
+  else if (action === 'split-remove') await window.orbit.removeFromSplit(serviceId);
   else if (action === 'reload') getWebview(serviceId)?.reload();
   else if (action === 'clear') {
     const svc = state.services.find((s) => s.id === serviceId);
@@ -1149,39 +1313,50 @@ async function handleContextMenu(serviceId, x, y) {
   }
 }
 
+/** Column divider (all layouts) and row divider (3 and 4 panes). */
 function setupSplitDivider() {
-  if (!els.splitDivider) return;
+  const bind = (divider, axis) => {
+    if (!divider) return;
+    const key = axis === 'x' ? 'ratio' : 'rowRatio';
+    const cssVar = axis === 'x' ? '--split-ratio' : '--split-row';
 
-  const onMove = (e) => {
-    if (!resizingSplit || !splitIds()) return;
-    const rect = els.viewsRoot.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const ratio = Math.min(0.8, Math.max(0.2, (e.clientX - rect.left) / rect.width));
-    els.viewsRoot.style.setProperty('--split-ratio', String(ratio));
-    if (state.split) state.split = { ...state.split, ratio };
+    const onMove = (e) => {
+      if (!resizingSplit || !splitIds()) return;
+      const rect = els.viewsRoot.getBoundingClientRect();
+      const size = axis === 'x' ? rect.width : rect.height;
+      if (size <= 0) return;
+      const pos = axis === 'x' ? e.clientX - rect.left : e.clientY - rect.top;
+      const value = Math.min(0.8, Math.max(0.2, pos / size));
+      els.viewsRoot.style.setProperty(cssVar, String(value));
+      if (state.split) state.split = { ...state.split, [key]: value };
+    };
+
+    const onUp = () => {
+      if (!resizingSplit) return;
+      resizingSplit = false;
+      els.viewsRoot.classList.remove('is-resizing', 'is-resizing-row');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      const split = splitIds();
+      if (split) {
+        window.orbit
+          .setSplitRatio({ ratio: split.ratio, rowRatio: split.rowRatio })
+          .catch(() => {});
+      }
+    };
+
+    divider.addEventListener('pointerdown', (e) => {
+      if (!splitIds()) return;
+      e.preventDefault();
+      resizingSplit = true;
+      els.viewsRoot.classList.add(axis === 'x' ? 'is-resizing' : 'is-resizing-row');
+      divider.setPointerCapture?.(e.pointerId);
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
   };
-
-  const onUp = () => {
-    if (!resizingSplit) return;
-    resizingSplit = false;
-    els.viewsRoot.classList.remove('is-resizing');
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
-    const split = splitIds();
-    if (split) {
-      window.orbit.setSplitRatio(split.ratio).catch(() => {});
-    }
-  };
-
-  els.splitDivider.addEventListener('pointerdown', (e) => {
-    if (!splitIds()) return;
-    e.preventDefault();
-    resizingSplit = true;
-    els.viewsRoot.classList.add('is-resizing');
-    els.splitDivider.setPointerCapture?.(e.pointerId);
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  });
+  bind(els.splitDivider, 'x');
+  bind(els.splitDividerRow, 'y');
 }
 
 async function loadPresets() {
@@ -1356,6 +1531,31 @@ function syncProxyFieldsVisibility() {
   if (els.proxyFields) els.proxyFields.hidden = !els.setProxyEnabled?.checked;
 }
 
+const CREDENTIALS_HINT =
+  'Preenche usuário e senha quando o serviço pedir login de novo. ' +
+  'A senha fica no cofre do sistema e não entra no backup.';
+
+/** The form never receives the password: only the username and whether one is saved. */
+async function loadCredentialsForm(serviceId) {
+  let info = null;
+  try {
+    info = await window.orbit.getCredentialsSummary(serviceId);
+  } catch {
+    info = null;
+  }
+  const available = Boolean(info?.available);
+  els.credentialsFields.hidden = !available;
+  els.credentialsHint.textContent = available
+    ? CREDENTIALS_HINT
+    : info?.reason || 'O cofre de senhas do sistema não está disponível.';
+  els.setLoginUser.value = info?.username || '';
+  els.setLoginPassword.value = '';
+  els.setLoginPassword.placeholder = info?.hasPassword
+    ? '•••••••• (salva — deixe vazio para manter)'
+    : 'Senha';
+  els.btnClearLogin.hidden = !(info?.username || info?.hasPassword);
+}
+
 async function openSettings(serviceId) {
   const svc = state.services.find((s) => s.id === serviceId);
   if (!svc) return;
@@ -1378,6 +1578,7 @@ async function openSettings(serviceId) {
   if (els.setProxyPassword) els.setProxyPassword.value = svc.proxyPassword || '';
   syncProxyFieldsVisibility();
   els.setSpellcheck.checked = svc.spellcheck !== false;
+  await loadCredentialsForm(serviceId);
   await updateSettingsPreview();
   if (!availableLanguages.length) {
     availableLanguages = await window.orbit.listSpellcheckLanguages();
@@ -1400,6 +1601,11 @@ els.modalSettings.addEventListener('close', () => {
   popOverlay();
 });
 
+/** Close/minimize to tray only mean something while the tray is on. */
+function updateTrayOptions() {
+  els.trayOptions.hidden = !els.setEnableTray.checked;
+}
+
 async function openAppSettings() {
   const settings = await window.orbit.getSettings();
   els.setStartMaximized.checked = Boolean(settings?.startMaximized);
@@ -1409,6 +1615,7 @@ async function openAppSettings() {
   if (els.setEnableTray) els.setEnableTray.checked = settings?.enableTray !== false;
   if (els.setCloseToTray) els.setCloseToTray.checked = settings?.closeToTray !== false;
   if (els.setMinimizeToTray) els.setMinimizeToTray.checked = Boolean(settings?.minimizeToTray);
+  updateTrayOptions();
   els.setOpenAtLogin.checked = Boolean(settings?.openAtLogin);
   els.setShowNavBar.checked = Boolean(settings?.showNavBar);
   els.setAskDownload.checked = settings?.askDownloadLocation !== false;
@@ -1538,6 +1745,7 @@ function closeAppSettings() {
 }
 
 els.modalAppSettings.addEventListener('close', () => popOverlay());
+els.setEnableTray.addEventListener('change', updateTrayOptions);
 
 async function init() {
   await loadPresets();
@@ -1548,6 +1756,7 @@ async function init() {
   setupShortcuts();
   setupNavBar();
   setupFindBar();
+  setupListReorder();
   setInterval(runMaintenance, MAINTENANCE_MS);
   setInterval(pollWebviewBadges, BADGE_POLL_MS);
   // Let the focused service load first, then fill in the rest.
@@ -1678,6 +1887,12 @@ async function init() {
     }
   });
 
+  els.btnClearLogin.addEventListener('click', async () => {
+    if (!settingsServiceId || !confirm('Apagar o usuário e a senha salvos deste serviço?')) return;
+    await window.orbit.clearCredentials(settingsServiceId).catch(() => {});
+    await loadCredentialsForm(settingsServiceId);
+  });
+
   els.formSettings.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!settingsServiceId) return;
@@ -1705,6 +1920,14 @@ async function init() {
         spellcheck: els.setSpellcheck.checked,
         spellcheckLanguages: langs.length ? langs : ['pt-BR', 'en-US'],
       });
+      if (!els.credentialsFields.hidden) {
+        const user = els.setLoginUser.value.trim();
+        const pass = els.setLoginPassword.value;
+        const before = await window.orbit.getCredentialsSummary(settingsServiceId);
+        if (user !== (before?.username || '') || pass) {
+          await window.orbit.setCredentials(settingsServiceId, user, pass);
+        }
+      }
       closeSettings();
     } catch (err) {
       alert(err?.message || 'Falha ao salvar');

@@ -32,6 +32,7 @@ src/main/          processo main (IPC, config, sessions, menus nativos, tray)
   downloads.js     downloads (diálogo "salvar como" ou direto em ~/Downloads), progresso
                    para a barra do renderer
   notifications.js notificações do SO dos serviços (clique → foca serviço)
+  credentials.js   login salvo por serviço (safeStorage), fora da config
   autostart.js     abrir ao iniciar (XDG autostart no Linux, --hidden)
   icons.js         busca/fetch de ícones
 src/recipes/       badge DOM por preset
@@ -51,14 +52,24 @@ Main é fonte de verdade da config → `broadcast()` (`config:updated`) → rend
 
 ## Split (comportamento obrigatório)
 
-Estado: `config.split = { leftId, rightId, ratio }` (ratio clampado 0.2–0.8).
+Estado: `config.split = { ids, ratio, rowRatio }` — `ids` com **2 a 4** serviços (`SPLIT_MAX`), na ordem das partes; `ratio` = divisão de colunas, `rowRatio` = divisão de linhas (clampados 0.2–0.8). Configs antigas `{ leftId, rightId }` são convertidas em `normalizeSplit`, que também descarta ids inexistentes/desativados (menos de 2 → `null`).
 
-- **Criar:** serviço ativo + menu de contexto noutro → `split:with` → left = ativo, right = alvo.
-- **Sair:** só via `split:clear` (“Sair do split”) **ou** ao **remover** / **desativar** um dos dois serviços do split.
-- **Selecionar um terceiro serviço** ou **adicionar um serviço novo**: **não** limpa o split. Só muda `activeServiceId`. O par continua na lateral; a área principal mostra o serviço focado em tela cheia até voltar a focar um dos do par.
-- Na lateral, os dois do split viram **um** controle `is-split-pair` com duas metades clicáveis (`createSplitPairButton`).
-- Layout visual: `activeInSplit()` — split só é mostrado na área principal quando o ativo é left ou right.
-- `split:ratio` persiste **sem** `broadcast()` (rebuild da sidebar derrubaria o foco UI).
+Layouts (geometria em CSS: `:is(.views-root, .split-drop).split-nN > [data-split-slot]`, vars `--split-ratio` / `--split-row`):
+
+- 2: lado a lado. 3: parte 0 à esquerda inteira, 1 e 2 empilhadas à direita. 4: grade 2×2 (0 1 / 2 3).
+- Divisor vertical (`#split-divider`) sempre; horizontal (`#split-divider-row`) com 3 ou 4 partes (na coluna direita com 3).
+
+Regras:
+
+- **Criar / adicionar:** menu de contexto noutro serviço → `split:with`. Se o ativo está no split e há < 4 partes → “Adicionar ao split” (vai para o fim). Se o ativo não está no split → “Abrir em split” = novo split [ativo, alvo] (substitui o anterior).
+- **Arrastar:** ao arrastar um serviço da lateral aparece `#split-drop` sobre o stage (acima dos webviews, que engoliriam o drag) com zonas no layout resultante (`splitDropPlan`): substituir uma parte, “Adicionar ao split” (parte nova, se < 4), ou “Abrir em split” quando só um serviço está na tela. Arrastar um **quadrante** do ícone do split troca as duas partes de lugar. Soltar → `split:set { ids, focusId }` (main valida 2–4 ids válidos).
+- **Remover uma parte:** “Remover do split” (`split:remove`, só com > 2), remover ou desativar o serviço. Ficando 1, o split acaba.
+- **Sair:** `split:clear` (“Sair do split”).
+- **Selecionar um serviço fora do split** ou **adicionar um serviço novo**: **não** limpa o split. Só muda `activeServiceId`; a área principal mostra o focado em tela cheia até voltar a focar um membro.
+- Na lateral, o split vira **um** controle `is-split-pair split-nN` desenhado no mesmo layout do stage, com uma célula clicável (e arrastável) por serviço (`createSplitPairButton` / `createHalf`).
+- Reordenar: arrastar na lateral (HTML5 DnD em `setupListReorder`) → `services:reorder` com todos os ids na nova ordem; o split inteiro se move junto (fica adjacente). Main valida que é uma permutação, persiste e faz `broadcast()`. A ordem da lateral também define a ordem do carregamento em segundo plano e do `Ctrl+Tab`.
+- Layout visual: `activeInSplit()` — split só aparece na área principal quando o ativo é membro.
+- `split:ratio` (`{ ratio, rowRatio }`) persiste **sem** `broadcast()` (rebuild da sidebar derrubaria o foco UI).
 
 Armadilha já corrigida: `service:add` **não** deve chamar `clearSplit()`.
 
@@ -92,6 +103,13 @@ Armadilha já corrigida: `service:add` **não** deve chamar `clearSplit()`.
 - Ocultar conteúdo: `service.hideNotificationContent` ou `settings.hideNotificationContent` → título = nome do serviço, corpo “Nova notificação”, sem ícone/imagem.
 - Notificações abertas são fechadas ao focar o serviço (`orbit:clear-notifications` em `service:select` / clique) e quando o badge da recipe vai a 0.
 
+## Login salvo (credenciais)
+
+- `credentials.js`: usuário + senha por serviço, criptografados com `safeStorage` (KWallet / libsecret) em `userData/credentials.json` (modo 600). **Nunca** em `config.json`, **nunca** no export, apagados ao remover o serviço.
+- Sem cofre do sistema (`isEncryptionAvailable` falso ou backend `basic_text` no Linux) → recusa salvar e a UI mostra o motivo.
+- A senha **nunca** volta para o renderer: `credentials:summary` dá só `username` + `hasPassword`; senha vazia no formulário = manter a salva.
+- Preenchimento: guest (`autofillLogin` em `webview-guest.js`, a cada ~2s) procura formulário de login e pede `orbit:credentials-fill`. Main só responde para o webview do próprio serviço (`serviceIdForContents`), frame principal e `https:`. Só preenche campo vazio, uma vez por campo; ignora formulários com 2+ campos de senha (cadastro/troca) e campos de busca. Etapa só de usuário (ex.: Google) exige `autocomplete=username`, `type=email` ou name/id de login.
+
 ## Links e downloads
 
 - Link (`window.open` ou navegação para outro host) cujo host é **exatamente** o da URL de outro serviço abre nesse serviço (`serviceForUrl` → `service:open-url`). Mesmo host do serviço de origem nunca roteia. Mais de um candidato só resolve dentro do mesmo perfil; senão vai para o navegador (evita conta errada). Com `linksInServices: false` no serviço de origem, esses links também vão para o navegador padrão. Qualquer outro link externo (popup ou navegação para outro site) sempre abre no navegador padrão.
@@ -104,6 +122,7 @@ Armadilha já corrigida: `service:add` **não** deve chamar `clearSplit()`.
 
 **Serviço:** `muted`, `linksInServices` (default true), `disabled`, `zoom` (0.5–2.5), `hideNotificationContent`, `workHoursEnabled`/`workStart`/`workEnd`, `proxyEnabled` + host/port/user/password, spellcheck, ícone/cor.
 
+- `enableTray: false` = sem ícone na bandeja e o X **encerra o app** (`window-all-closed` → `app.quit`); `closeToTray`/`minimizeToTray` só valem com a bandeja ligada (na UI ficam escondidas, `#tray-options`).
 - `openAtLogin`: Linux escreve `~/.config/autostart/orbit-space.desktop` com `--hidden` (abre só na bandeja se ela estiver ligada). Single instance lock: segunda execução foca a janela.
 - Export/import (`config:export` / `config:import`): JSON com `services`, `settings`, `split`; **sem** `proxyPassword`. Importar substitui serviços e preferências; ids iguais mantêm a sessão.
 
@@ -150,10 +169,11 @@ Capturados com `before-input-event` na janela **e** em cada webview (teclas digi
 
 ## O que não fazer
 
-- Não limpar split ao focar/adicionar serviço fora do par.
+- Não limpar split ao focar/adicionar serviço fora dele.
+- Não passar de 4 partes no split nem deixar split com menos de 2.
 - Não broadcastar em todo `split:ratio` nem a cada passo de zoom.
 - Não voltar o quick switch para `Ctrl+K` nem tratar atalhos só no `keydown` do renderer.
-- Não exportar senhas (`proxyPassword`) no backup.
+- Não exportar senhas (`proxyPassword`, login salvo) no backup nem mandar a senha do login salvo ao renderer.
 - Não misturar sessões entre serviços sem escolha explícita do usuário (compartilhar perfil no modal).
 - Não mapear guest → serviço só por partition (pode ser compartilhada).
 - Não editar `~/.config/orbit-space/config.json` do usuário como parte do código — só o schema em `store.js`.

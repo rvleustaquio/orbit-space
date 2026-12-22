@@ -19,6 +19,7 @@ const {
   normalizeSplit,
   normalizeZoom,
   clampRatio,
+  SPLIT_MAX,
   PROFILE_FIELDS,
 } = require('./store');
 const { PRESETS, chromeUserAgent, resolvePresetUrl } = require('./presets');
@@ -28,6 +29,7 @@ const { getRecipe, listRecipeMeta } = require('../recipes');
 const { createOrUpdateTray, destroyTray } = require('./tray');
 const downloads = require('./downloads');
 const notifications = require('./notifications');
+const credentials = require('./credentials');
 const { applyOpenAtLogin, startedHidden } = require('./autostart');
 const { shortcutAction } = require('./shortcuts');
 const { isDndActive, isSilenced, tomorrowMorning } = require('./silence');
@@ -512,15 +514,41 @@ function clearSplit() {
   config.split = null;
 }
 
+function currentSplit() {
+  return normalizeSplit(config.split, config.services);
+}
+
+/**
+ * Active service is in the split → add `serviceId` as a new pane (max SPLIT_MAX).
+ * Otherwise → new split of the active service + `serviceId` (replaces any other split).
+ */
 function setSplitWith(serviceId) {
-  const primary = config.activeServiceId;
-  if (!primary || primary === serviceId) return null;
-  if (!config.services.find((s) => s.id === serviceId)) return null;
-  if (!config.services.find((s) => s.id === primary)) return null;
-  const ratio = clampRatio(config.split?.ratio ?? 0.5);
-  config.split = { leftId: primary, rightId: serviceId, ratio };
+  const target = config.services.find((s) => s.id === serviceId);
+  const active = config.services.find((s) => s.id === config.activeServiceId);
+  if (!target || target.disabled) return null;
+  const split = currentSplit();
+  if (split && split.ids.includes(config.activeServiceId)) {
+    if (split.ids.includes(serviceId) || split.ids.length >= SPLIT_MAX) return null;
+    config.split = { ...split, ids: [...split.ids, serviceId] };
+  } else {
+    if (!active || active.disabled || active.id === serviceId) return null;
+    config.split = {
+      ids: [active.id, serviceId],
+      ratio: clampRatio(split?.ratio ?? 0.5),
+      rowRatio: clampRatio(split?.rowRatio ?? 0.5),
+    };
+  }
   config.activeServiceId = serviceId;
   return config.split;
+}
+
+/** Drops one pane; fewer than two left ends the split. */
+function removeFromSplit(serviceId) {
+  const split = currentSplit();
+  if (!split || !split.ids.includes(serviceId)) return false;
+  const ids = split.ids.filter((id) => id !== serviceId);
+  config.split = ids.length >= 2 ? { ...split, ids } : null;
+  return true;
 }
 
 function setBadgeForService(serviceId, count, fromRecipe) {
@@ -778,22 +806,30 @@ function registerIpc() {
   ipcMain.handle('service:remove', (_e, serviceId) => {
     const idx = config.services.findIndex((s) => s.id === serviceId);
     if (idx === -1) return false;
+    const splitBefore = currentSplit();
     config.services.splice(idx, 1);
     delete badges[serviceId];
     recipeBadgeSources.delete(serviceId);
     notifications.closeService(serviceId);
+    credentials.remove(serviceId);
     applyDockBadge();
-    if (config.split && (config.split.leftId === serviceId || config.split.rightId === serviceId)) {
-      const other = config.split.leftId === serviceId ? config.split.rightId : config.split.leftId;
-      clearSplit();
-      if (config.activeServiceId === serviceId) {
-        config.activeServiceId = other;
-      }
-    }
     if (config.activeServiceId === serviceId) {
-      config.activeServiceId = config.services[0]?.id || null;
+      const partner = splitBefore?.ids.find((id) => id !== serviceId);
+      config.activeServiceId = partner || config.services[0]?.id || null;
     }
-    config.split = normalizeSplit(config.split, config.services);
+    config.split = currentSplit();
+    persist();
+    broadcast();
+    return true;
+  });
+
+  ipcMain.handle('services:reorder', (_e, ids) => {
+    if (!Array.isArray(ids) || ids.length !== config.services.length) return false;
+    const byId = new Map(config.services.map((s) => [s.id, s]));
+    const next = ids.map((id) => byId.get(id));
+    if (next.some((s) => !s) || new Set(ids).size !== ids.length) return false;
+    if (next.every((s, i) => s === config.services[i])) return true;
+    config.services = next;
     persist();
     broadcast();
     return true;
@@ -826,11 +862,38 @@ function registerIpc() {
     return true;
   });
 
-  ipcMain.handle('split:ratio', (_e, ratio) => {
+  ipcMain.handle('split:remove', (_e, serviceId) => {
+    if (!removeFromSplit(serviceId)) return null;
+    persist();
+    broadcast();
+    return config.split;
+  });
+
+  /** Drag & drop on the stage: the renderer sends the full pane order (2–4 ids). */
+  ipcMain.handle('split:set', (_e, payload) => {
+    const ids = Array.isArray(payload?.ids) ? payload.ids : [];
+    const prev = currentSplit();
+    const next = normalizeSplit(
+      { ids, ratio: prev?.ratio ?? 0.5, rowRatio: prev?.rowRatio ?? 0.5 },
+      config.services
+    );
+    if (!next || next.ids.length !== ids.length) return null;
+    config.split = next;
+    const focusId = typeof payload?.focusId === 'string' ? payload.focusId : '';
+    if (next.ids.includes(focusId)) config.activeServiceId = focusId;
+    else if (!next.ids.includes(config.activeServiceId)) config.activeServiceId = next.ids[0];
+    persist();
+    broadcast();
+    return next;
+  });
+
+  ipcMain.handle('split:ratio', (_e, payload) => {
     if (!config.split) return null;
+    const ratios = typeof payload === 'object' && payload ? payload : { ratio: payload };
     config.split = {
       ...config.split,
-      ratio: clampRatio(ratio),
+      ratio: clampRatio(ratios.ratio ?? config.split.ratio),
+      rowRatio: clampRatio(ratios.rowRatio ?? config.split.rowRatio),
     };
     // Persist quietly — broadcasting would rebuild the sidebar and drop focus UI.
     persist();
@@ -897,14 +960,26 @@ function registerIpc() {
       recipeBadgeSources.delete(id);
       applyDockBadge();
       sendToRenderer('badges:updated', badges);
-      // A disabled pane would leave half the split empty: treat it like a removal.
-      if (config.split && (config.split.leftId === id || config.split.rightId === id)) {
-        clearSplit();
-      }
+      // A disabled pane would leave a hole in the split: treat it like a removal.
+      removeFromSplit(id);
     }
     persist();
     broadcast();
     return service;
+  });
+
+  ipcMain.handle('credentials:summary', (_e, serviceId) => credentials.summary(serviceId));
+
+  ipcMain.handle('credentials:set', (_e, payload) => {
+    if (!config.services.some((s) => s.id === payload?.id)) return null;
+    credentials.set(payload.id, payload.username, payload.password);
+    notifyGuestCredentials(payload.id);
+    return credentials.summary(payload.id);
+  });
+
+  ipcMain.handle('credentials:clear', (_e, serviceId) => {
+    credentials.remove(serviceId);
+    return credentials.summary(serviceId);
   });
 
   ipcMain.handle('service:clear-data', async (_e, serviceId) => {
@@ -941,8 +1016,9 @@ function registerIpc() {
         resolve(action);
       };
 
-      const split = normalizeSplit(config.split, config.services);
-      const inSplit = Boolean(split) && (split.leftId === serviceId || split.rightId === serviceId);
+      const split = currentSplit();
+      const inSplit = Boolean(split?.ids.includes(serviceId));
+      const activeInSplit = Boolean(split?.ids.includes(config.activeServiceId));
       const target = config.services.find((s) => s.id === serviceId);
       const active = config.services.find((s) => s.id === config.activeServiceId);
       const canSplit =
@@ -950,18 +1026,25 @@ function registerIpc() {
         active.id !== serviceId &&
         !target.disabled &&
         !active.disabled;
+      const canAdd = canSplit && activeInSplit && split.ids.length < SPLIT_MAX;
 
       const template = [
         { label: 'Configurações', click: () => finish('settings') },
         { type: 'separator' },
       ];
-      if (canSplit && !inSplit) {
-        template.push({ label: 'Abrir em split', click: () => finish('split') });
+      const splitItems = [];
+      if (!inSplit && canAdd) {
+        splitItems.push({ label: 'Adicionar ao split', click: () => finish('split') });
+      } else if (!inSplit && canSplit && !activeInSplit) {
+        splitItems.push({ label: 'Abrir em split', click: () => finish('split') });
+      }
+      if (inSplit && split.ids.length > 2) {
+        splitItems.push({ label: 'Remover do split', click: () => finish('split-remove') });
       }
       if (inSplit) {
-        template.push({ label: 'Sair do split', click: () => finish('unsplit') });
+        splitItems.push({ label: 'Sair do split', click: () => finish('unsplit') });
       }
-      if ((canSplit && !inSplit) || inSplit) template.push({ type: 'separator' });
+      if (splitItems.length) template.push(...splitItems, { type: 'separator' });
       if (!target?.disabled) {
         template.push({ label: 'Recarregar', click: () => finish('reload') });
       }
@@ -1059,6 +1142,28 @@ ipcMain.on('orbit:notify', (event, payload) => {
   if (!service || service.disabled || isSilenced(service, config.settings)) return;
   notifications.show(event.sender, serviceId, payload, openFromNotification).catch(() => {});
 });
+
+/**
+ * Guest asks for its service's saved login. Only the service's own webview, only its main
+ * frame (not an embedded iframe) and only over https.
+ */
+ipcMain.handle('orbit:credentials-fill', (event) => {
+  const serviceId = serviceIdForContents(event.sender);
+  if (!serviceId) return null;
+  if (event.senderFrame !== event.sender.mainFrame) return null;
+  let url;
+  try {
+    url = new URL(event.senderFrame.url);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  return credentials.get(serviceId);
+});
+
+function notifyGuestCredentials(serviceId) {
+  sendToService(serviceId, 'orbit:credentials-changed');
+}
 
 ipcMain.on('orbit:notify-close', (event, id) => {
   notifications.closeOne(event.sender, id);

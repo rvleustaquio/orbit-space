@@ -185,7 +185,14 @@
       <div class="stage-main">
         <div id="views-root" class="views-root" aria-live="polite">
           <div id="split-divider" class="split-divider" hidden title="Arrastar para ajustar"></div>
+          <div
+            id="split-divider-row"
+            class="split-divider-row"
+            hidden
+            title="Arrastar para ajustar"
+          ></div>
         </div>
+        <div id="split-drop" class="split-drop" hidden></div>
         <div id="disabled-view" class="disabled-view" hidden>
           <div class="empty-inner">
             <p class="empty-kicker">Serviço desativado</p>
@@ -329,6 +336,26 @@
             <input id="set-work-end" name="workEnd" type="time" value="18:00" />
           </div>
         </div>
+        <div class="field">
+          <label>Login salvo</label>
+          <p class="field-hint" id="credentials-hint">
+            Preenche usuário e senha quando o serviço pedir login de novo. A senha fica no cofre do
+            sistema e não entra no backup.
+          </p>
+          <div id="credentials-fields">
+            <input
+              id="set-login-user"
+              type="text"
+              placeholder="Usuário ou e-mail"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <input id="set-login-password" type="password" autocomplete="new-password" />
+            <button id="btn-clear-login" class="ghost-btn small" type="button" hidden>
+              Apagar login salvo
+            </button>
+          </div>
+        </div>
         <div class="field switch-field">
           <div>
             <label for="set-proxy-enabled">Usar proxy</label>
@@ -442,22 +469,30 @@
         </div>
         <div class="field switch-field">
           <div>
-            <label for="set-enable-tray">Ícone na bandeja</label>
+            <label for="set-enable-tray">Usar a bandeja do sistema</label>
+            <p class="field-hint">
+              Desligado, sem ícone na bandeja: fechar a janela encerra o Orbit por completo.
+            </p>
           </div>
           <input id="set-enable-tray" name="enableTray" type="checkbox" />
         </div>
-        <div class="field switch-field">
-          <div>
-            <label for="set-close-to-tray">Fechar para a bandeja</label>
-            <p class="field-hint">O X esconde a janela; saia pelo menu da bandeja.</p>
+        <div id="tray-options">
+          <div class="field switch-field">
+            <div>
+              <label for="set-close-to-tray">Fechar para a bandeja</label>
+              <p class="field-hint">
+                O X esconde a janela e os serviços continuam rodando; saia pelo menu da bandeja.
+                Desligado, o X encerra o app.
+              </p>
+            </div>
+            <input id="set-close-to-tray" name="closeToTray" type="checkbox" />
           </div>
-          <input id="set-close-to-tray" name="closeToTray" type="checkbox" />
-        </div>
-        <div class="field switch-field">
-          <div>
-            <label for="set-minimize-to-tray">Minimizar para a bandeja</label>
+          <div class="field switch-field">
+            <div>
+              <label for="set-minimize-to-tray">Minimizar para a bandeja</label>
+            </div>
+            <input id="set-minimize-to-tray" name="minimizeToTray" type="checkbox" />
           </div>
-          <input id="set-minimize-to-tray" name="minimizeToTray" type="checkbox" />
         </div>
         <div class="field">
           <label>Backup da configuração</label>

@@ -2,14 +2,14 @@
 
 Painel único para os webapps do dia a dia — WhatsApp, Gmail, Telegram e o que mais você usar — cada um com o próprio perfil isolado.
 
-Em vez de dezenas de abas ou janelas: barra lateral para trocar entre serviços, sessão separada por conta, e a área principal para o serviço ativo (ou dois em split).
+Em vez de dezenas de abas ou janelas: barra lateral para trocar entre serviços, sessão separada por conta, e a área principal para o serviço ativo (ou até quatro em split).
 
 ## O que oferece
 
 - **Perfis isolados** — cada serviço guarda a própria sessão, ou compartilha o login de outro (ex.: Gmail + Calendar)
 - **Presets ou URL** — serviços comuns, team ID (Slack) ou endereço customizado
 - **Identidade visual** — nome, cor e ícone por serviço
-- **Split** — dois serviços lado a lado, com divisor ajustável
+- **Split** — até quatro serviços na tela (lado a lado, 1 + 2 ou grade 2×2), com divisores ajustáveis
 - **Hibernação** — descarrega inativos após o tempo configurado (não corta mídia) e volta na mesma página
 - **Carregamento em segundo plano** — os serviços abrem um por vez ao iniciar, para os badges funcionarem sem clicar em cada um
 - **Badges** — não lidas via recipes (DOM) ou título da página
@@ -20,6 +20,7 @@ Em vez de dezenas de abas ou janelas: barra lateral para trocar entre serviços,
 - **Tray e inicialização** — bandeja, fechar/minimizar para background, abrir ao iniciar o sistema
 - **Atalhos** — funcionam com o foco dentro do serviço (veja abaixo)
 - **Por serviço** — mute, zoom, ocultar conteúdo das notificações, links externos, proxy, desativar
+- **Login salvo** — usuário e senha por serviço, guardados no cofre do sistema (KWallet / GNOME Keyring) e preenchidos quando a sessão cai
 - **Backup** — exporta e importa a lista de serviços e as preferências (sem senhas)
 - **Recuperação** — recarrega sozinho quando a página trava ou a internet cai
 
@@ -27,8 +28,9 @@ Em vez de dezenas de abas ou janelas: barra lateral para trocar entre serviços,
 
 - **Adicionar:** botão `+` → preset ou URL → nome/cor → perfil novo ou compartilhado com um serviço existente.
 - **Trocar:** clique na lateral, `Ctrl+Tab` ou `Ctrl+Shift+Espaço` (busca rápida).
+- **Reordenar:** arraste o serviço na lateral para a nova posição.
 - **Zoom:** `Ctrl +`, `Ctrl -`, `Ctrl 0` (lembrado por serviço). **Navegar:** `Alt+←` / `Alt+→`, `Ctrl+R`; ou ligue a barra de navegação nas configurações do app. **Buscar na página:** `Ctrl+F`. Texto selecionado + botão direito → Copiar.
-- **Split:** com um serviço ativo, botão direito noutro → **Abrir em split**. Arraste a linha do meio para ajustar. **Sair do split** no menu de contexto. Focar outro serviço (ou criar um novo) não desfaz o split — o par continua na lateral.
+- **Split:** com um serviço ativo, botão direito noutro → **Abrir em split** (ou **Adicionar ao split**, até 4). Ou arraste um serviço da lateral para a área principal e solte na parte desejada: substitui, adiciona ou abre o split. Arraste um quadrante do ícone do split para outra parte para trocar de lugar. As linhas entre as partes ajustam o tamanho. **Remover do split** / **Sair do split** no menu de contexto. Focar outro serviço (ou criar um novo) não desfaz o split — ele continua na lateral.
 - **Configurar / limpar / desativar / remover:** menu de contexto no serviço.
 
 Dados do usuário: `~/.config/orbit-space/`.

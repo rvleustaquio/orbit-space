@@ -244,6 +244,92 @@ async function pollBadge() {
   }
 }
 
+// --- Saved login autofill -------------------------------------------------------------
+
+const USERNAME_HINT = /user|email|e-mail|login|identifier|account|conta|usu[aá]rio/i;
+const USERNAME_STRICT = /identifier|username|login|email/i;
+const SEARCH_HINT = /search|pesquis|busca|^q$/i;
+/** Fields already filled (or skipped after the user cleared them): never touched again. */
+const autofilled = new WeakSet();
+/** Main said there is nothing saved; ask again only after `orbit:credentials-changed`. */
+let noCredentials = false;
+
+function isUsable(el) {
+  return !el.disabled && !el.readOnly && el.getClientRects().length > 0;
+}
+
+function fieldText(el) {
+  return [el.name, el.id, el.placeholder, el.getAttribute('aria-label') || ''].join(' ');
+}
+
+function isUsernameField(el, strict) {
+  if (!['text', 'email', 'tel'].includes(el.type)) return false;
+  if (SEARCH_HINT.test(fieldText(el)) || el.getAttribute('role') === 'combobox') return false;
+  const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+  if (ac.includes('username') || ac === 'email' || el.type === 'email') return true;
+  return strict ? USERNAME_STRICT.test(`${el.name} ${el.id}`) : USERNAME_HINT.test(fieldText(el));
+}
+
+function setFieldValue(el, value) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  setter.call(el, value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+/** Username field + password field of a login form (or a lone username step, e.g. Google). */
+function findLoginFields() {
+  const inputs = [...document.querySelectorAll('input')].filter(isUsable);
+  const passwords = inputs.filter((el) => el.type === 'password');
+  // Two or more password fields: sign-up or change-password form — not ours to fill.
+  if (passwords.length > 1) return null;
+  if (passwords.length === 1) {
+    const pw = passwords[0];
+    const scope = pw.form
+      ? [...pw.form.elements].filter((el) => el.tagName === 'INPUT' && isUsable(el))
+      : inputs;
+    const before = scope.slice(0, Math.max(0, scope.indexOf(pw)));
+    const user = before.reverse().find((el) => isUsernameField(el, false)) || null;
+    return { user, password: pw };
+  }
+  const typed = inputs.filter((el) => ['text', 'email', 'tel'].includes(el.type));
+  if (typed.length !== 1 || !isUsernameField(typed[0], true)) return null;
+  return { user: typed[0], password: null };
+}
+
+async function autofillLogin() {
+  if (noCredentials || location.protocol !== 'https:') return;
+  const fields = findLoginFields();
+  if (!fields) return;
+  const targets = [];
+  if (fields.user && !fields.user.value && !autofilled.has(fields.user)) {
+    targets.push(['username', fields.user]);
+  }
+  if (fields.password && !fields.password.value && !autofilled.has(fields.password)) {
+    targets.push(['password', fields.password]);
+  }
+  if (!targets.length) return;
+  let creds = null;
+  try {
+    creds = await ipcRenderer.invoke('orbit:credentials-fill');
+  } catch {
+    creds = null;
+  }
+  if (!creds) {
+    noCredentials = true;
+    return;
+  }
+  for (const [key, el] of targets) {
+    autofilled.add(el);
+    if (creds[key] && !el.value) setFieldValue(el, creds[key]);
+  }
+}
+
+ipcRenderer.on('orbit:credentials-changed', () => {
+  noCredentials = false;
+  autofillLogin().catch(() => {});
+});
+
 function isMediaPlaying() {
   try {
     const nodes = document.querySelectorAll('audio, video');
@@ -271,6 +357,7 @@ installHook();
 window.addEventListener('DOMContentLoaded', () => {
   installHook();
   refreshConfig().catch(() => {});
+  setTimeout(() => autofillLogin().catch(() => {}), 500);
 });
 setTimeout(installHook, 500);
 setTimeout(installHook, 2000);
@@ -282,6 +369,7 @@ setInterval(() => {
 setInterval(() => {
   pollBadge().catch(() => {});
   pollMedia();
+  autofillLogin().catch(() => {});
 }, 2000);
 
 ipcRenderer.on('orbit:guest-settings', () => {

@@ -83,15 +83,28 @@ function clampRatio(ratio) {
   return Math.min(0.8, Math.max(0.2, n));
 }
 
-/** @returns {{ leftId: string, rightId: string, ratio: number } | null} */
+const SPLIT_MAX = 4;
+
+/**
+ * 2 = side by side, 3 = one left + two stacked right, 4 = 2×2 grid.
+ * `ratio` is the column split, `rowRatio` the row split (3 and 4 panes).
+ * Older configs stored `{ leftId, rightId }`.
+ * @returns {{ ids: string[], ratio: number, rowRatio: number } | null}
+ */
 function normalizeSplit(split, services = []) {
   if (!split || typeof split !== 'object') return null;
-  const leftId = typeof split.leftId === 'string' ? split.leftId : '';
-  const rightId = typeof split.rightId === 'string' ? split.rightId : '';
-  if (!leftId || !rightId || leftId === rightId) return null;
-  const ids = new Set((services || []).map((s) => s.id));
-  if (!ids.has(leftId) || !ids.has(rightId)) return null;
-  return { leftId, rightId, ratio: clampRatio(split.ratio) };
+  const raw = Array.isArray(split.ids) ? split.ids : [split.leftId, split.rightId];
+  const known = new Set((services || []).filter((s) => !s.disabled).map((s) => s.id));
+  const ids = [];
+  for (const id of raw) {
+    if (typeof id === 'string' && known.has(id) && !ids.includes(id)) ids.push(id);
+  }
+  if (ids.length < 2) return null;
+  return {
+    ids: ids.slice(0, SPLIT_MAX),
+    ratio: clampRatio(split.ratio),
+    rowRatio: clampRatio(split.rowRatio),
+  };
 }
 
 function normalizeProxyPort(port) {
@@ -191,6 +204,7 @@ module.exports = {
   normalizeSplit,
   normalizeZoom,
   clampRatio,
+  SPLIT_MAX,
   DEFAULT_CONFIG,
   DEFAULT_SETTINGS,
   DEFAULT_SPELLCHECK_LANGUAGES,
