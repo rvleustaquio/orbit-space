@@ -17,6 +17,7 @@ const {
   normalizeService,
   normalizeSettings,
   normalizeSplit,
+  normalizeSplits,
   normalizeZoom,
   clampRatio,
   SPLIT_MAX,
@@ -195,9 +196,74 @@ function openInService(target, url, source) {
   focusMainWindow();
 }
 
+const AUTH_HOSTS = new Set([
+  'accounts.google.com',
+  'appleid.apple.com',
+  'login.microsoftonline.com',
+  'login.microsoft.com',
+  'login.live.com',
+  'account.live.com',
+]);
+
+/**
+ * "Entrar com Google/Apple/Microsoft" and other OAuth/SSO steps. They must run in the
+ * service's own session: in the default browser the login never gets back to the app.
+ */
+function isAuthUrl(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:') return false;
+  if (AUTH_HOSTS.has(u.hostname)) return true;
+  const params = u.searchParams;
+  if (params.has('redirect_uri') || (params.has('client_id') && params.has('response_type'))) {
+    return true;
+  }
+  return /\/(oauth2?|authorize|sso|saml2?|openid-connect)(\/|$)/i.test(u.pathname);
+}
+
+/** Popup from a sign-in button: same session as the service, closes itself when done. */
+function attachAuthPopup(win, service) {
+  win.setMenuBarVisibility(false);
+  const popup = win.webContents;
+  popup.setWindowOpenHandler(({ url }) => {
+    if (isAuthUrl(url)) return { action: 'allow' };
+    openInDefaultBrowser(url);
+    return { action: 'deny' };
+  });
+  popup.on('did-start-navigation', (details) => {
+    if (!details.isMainFrame) return;
+    const { url } = details;
+    if (!isHttpUrl(url) || isAuthUrl(url)) return;
+    if (service && isSameSite(service.url, url)) return;
+    if (isAuthUrl(popup.getURL())) return;
+    openInDefaultBrowser(url);
+    if (!win.isDestroyed()) win.close();
+  });
+  popup.on('did-create-window', (child) => attachAuthPopup(child, service));
+}
+
 function attachWebviewLinkHandlers(contents) {
+  contents.on('did-create-window', (win) => {
+    attachAuthPopup(win, serviceForWebContents(contents));
+  });
+
   contents.setWindowOpenHandler(({ url }) => {
     const service = serviceForWebContents(contents);
+    if (isAuthUrl(url) || url === 'about:blank') {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 520,
+          height: 720,
+          autoHideMenuBar: true,
+          parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+        },
+      };
+    }
     const target = serviceForUrl(url, service);
     if (target) {
       openInService(target, url, service);
@@ -211,6 +277,7 @@ function attachWebviewLinkHandlers(contents) {
     const current = contents.getURL();
     if (!current || current === 'about:blank') return;
     const service = serviceForWebContents(contents);
+    if (isAuthUrl(url) || isAuthUrl(current)) return;
     if (hostOf(url) !== hostOf(current)) {
       const target = serviceForUrl(url, service);
       if (target) {
@@ -220,6 +287,8 @@ function attachWebviewLinkHandlers(contents) {
       }
     }
     if (isSameSite(current, url)) return;
+    // Coming back from a sign-in page lands on the service's own site.
+    if (service && isSameSite(service.url, url)) return;
     event.preventDefault();
     openInDefaultBrowser(url);
   });
@@ -497,7 +566,7 @@ function publicConfig() {
     activeServiceId: config.activeServiceId,
     badges,
     settings: normalizeSettings(config.settings),
-    split: normalizeSplit(config.split, config.services),
+    splits: currentSplits(),
     recipeBadgeIds: [...recipeBadgeIds],
     silencedIds: silencedIds(),
   };
@@ -510,44 +579,69 @@ function broadcast() {
   refreshTray();
 }
 
-function clearSplit() {
-  config.split = null;
+function currentSplits() {
+  return normalizeSplits(config.splits, config.services);
 }
 
-function currentSplit() {
-  return normalizeSplit(config.split, config.services);
+/** The split `serviceId` belongs to (each service is in at most one). */
+function splitOf(serviceId) {
+  return currentSplits().find((s) => s.ids.includes(serviceId)) || null;
 }
 
 /**
- * Active service is in the split → add `serviceId` as a new pane (max SPLIT_MAX).
- * Otherwise → new split of the active service + `serviceId` (replaces any other split).
+ * Puts `next` in place of the split it was edited from (`base`), pulling its ids out of
+ * every other split; one left over ends that split. Other splits are kept.
+ */
+function replaceSplit(base, next) {
+  const splits = currentSplits();
+  const at = base ? splits.findIndex((s) => s.ids.join(',') === base.ids.join(',')) : -1;
+  const result = [];
+  splits.forEach((split, i) => {
+    if (i === at) {
+      if (next) result.push(next);
+      return;
+    }
+    const ids = split.ids.filter((id) => !next?.ids.includes(id));
+    if (ids.length >= 2) result.push({ ...split, ids });
+  });
+  if (next && at === -1) result.push(next);
+  config.splits = normalizeSplits(result, config.services);
+}
+
+/** "Sair do split": ends the split `serviceId` is in. */
+function clearSplit(serviceId) {
+  const split = splitOf(serviceId);
+  if (split) replaceSplit(split, null);
+}
+
+/**
+ * Active service is in a split → add `serviceId` as a new pane (max SPLIT_MAX).
+ * Otherwise → new split of the active service + `serviceId`; other splits stay.
  */
 function setSplitWith(serviceId) {
   const target = config.services.find((s) => s.id === serviceId);
   const active = config.services.find((s) => s.id === config.activeServiceId);
   if (!target || target.disabled) return null;
-  const split = currentSplit();
-  if (split && split.ids.includes(config.activeServiceId)) {
+  const split = splitOf(config.activeServiceId);
+  let next;
+  if (split) {
     if (split.ids.includes(serviceId) || split.ids.length >= SPLIT_MAX) return null;
-    config.split = { ...split, ids: [...split.ids, serviceId] };
+    next = { ...split, ids: [...split.ids, serviceId] };
   } else {
     if (!active || active.disabled || active.id === serviceId) return null;
-    config.split = {
-      ids: [active.id, serviceId],
-      ratio: clampRatio(split?.ratio ?? 0.5),
-      rowRatio: clampRatio(split?.rowRatio ?? 0.5),
-    };
+    next = { ids: [active.id, serviceId], ratio: 0.5, rowRatio: 0.5 };
   }
+  replaceSplit(split, next);
   config.activeServiceId = serviceId;
-  return config.split;
+  return next;
 }
 
-/** Drops one pane; fewer than two left ends the split. */
+/** Drops one pane; fewer than two left ends that split. */
 function removeFromSplit(serviceId) {
-  const split = currentSplit();
-  if (!split || !split.ids.includes(serviceId)) return false;
+  const split = splitOf(serviceId);
+  if (!split) return false;
   const ids = split.ids.filter((id) => id !== serviceId);
-  config.split = ids.length >= 2 ? { ...split, ids } : null;
+  replaceSplit(split, ids.length >= 2 ? { ...split, ids } : null);
   return true;
 }
 
@@ -630,7 +724,7 @@ function registerIpc() {
       exportedAt: new Date().toISOString(),
       services,
       settings: normalizeSettings(config.settings),
-      split: normalizeSplit(config.split, config.services),
+      splits: currentSplits(),
     };
     fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
     return { ok: true, path: filePath };
@@ -665,7 +759,7 @@ function registerIpc() {
     }
     config.services = services;
     config.settings = normalizeSettings({ ...config.settings, ...(data.settings || {}) });
-    config.split = normalizeSplit(data.split, services);
+    config.splits = normalizeSplits(data.splits, services, data.split);
     if (!services.some((s) => s.id === config.activeServiceId)) {
       config.activeServiceId = services[0]?.id || null;
     }
@@ -806,7 +900,7 @@ function registerIpc() {
   ipcMain.handle('service:remove', (_e, serviceId) => {
     const idx = config.services.findIndex((s) => s.id === serviceId);
     if (idx === -1) return false;
-    const splitBefore = currentSplit();
+    const splitBefore = splitOf(serviceId);
     config.services.splice(idx, 1);
     delete badges[serviceId];
     recipeBadgeSources.delete(serviceId);
@@ -817,7 +911,7 @@ function registerIpc() {
       const partner = splitBefore?.ids.find((id) => id !== serviceId);
       config.activeServiceId = partner || config.services[0]?.id || null;
     }
-    config.split = currentSplit();
+    config.splits = currentSplits();
     persist();
     broadcast();
     return true;
@@ -855,8 +949,8 @@ function registerIpc() {
     return next;
   });
 
-  ipcMain.handle('split:clear', () => {
-    clearSplit();
+  ipcMain.handle('split:clear', (_e, serviceId) => {
+    clearSplit(typeof serviceId === 'string' ? serviceId : config.activeServiceId);
     persist();
     broadcast();
     return true;
@@ -866,38 +960,47 @@ function registerIpc() {
     if (!removeFromSplit(serviceId)) return null;
     persist();
     broadcast();
-    return config.split;
+    return splitOf(serviceId);
   });
 
-  /** Drag & drop on the stage: the renderer sends the full pane order (2–4 ids). */
+  /**
+   * Drag & drop: the full pane order (2–4 ids) of the split being edited — the one shown
+   * (active's), else the one these ids come from. Ids pulled from other splits leave them.
+   */
   ipcMain.handle('split:set', (_e, payload) => {
     const ids = Array.isArray(payload?.ids) ? payload.ids : [];
-    const prev = currentSplit();
+    const shown = splitOf(config.activeServiceId);
+    const base =
+      shown && shown.ids.some((id) => ids.includes(id))
+        ? shown
+        : currentSplits().find((s) => ids.every((id) => s.ids.includes(id))) || null;
     const next = normalizeSplit(
-      { ids, ratio: prev?.ratio ?? 0.5, rowRatio: prev?.rowRatio ?? 0.5 },
+      { ids, ratio: base?.ratio ?? 0.5, rowRatio: base?.rowRatio ?? 0.5 },
       config.services
     );
     if (!next || next.ids.length !== ids.length) return null;
-    config.split = next;
+    replaceSplit(base, next);
     const focusId = typeof payload?.focusId === 'string' ? payload.focusId : '';
     if (next.ids.includes(focusId)) config.activeServiceId = focusId;
-    else if (!next.ids.includes(config.activeServiceId)) config.activeServiceId = next.ids[0];
     persist();
     broadcast();
     return next;
   });
 
+  /** Ratios of the split on screen (the active service's). */
   ipcMain.handle('split:ratio', (_e, payload) => {
-    if (!config.split) return null;
+    const split = splitOf(config.activeServiceId);
+    if (!split) return null;
     const ratios = typeof payload === 'object' && payload ? payload : { ratio: payload };
-    config.split = {
-      ...config.split,
-      ratio: clampRatio(ratios.ratio ?? config.split.ratio),
-      rowRatio: clampRatio(ratios.rowRatio ?? config.split.rowRatio),
+    const next = {
+      ...split,
+      ratio: clampRatio(ratios.ratio ?? split.ratio),
+      rowRatio: clampRatio(ratios.rowRatio ?? split.rowRatio),
     };
+    replaceSplit(split, next);
     // Persist quietly — broadcasting would rebuild the sidebar and drop focus UI.
     persist();
-    return config.split;
+    return next;
   });
 
   ipcMain.handle('service:update-settings', async (_e, payload) => {
@@ -1016,9 +1119,10 @@ function registerIpc() {
         resolve(action);
       };
 
-      const split = currentSplit();
-      const inSplit = Boolean(split?.ids.includes(serviceId));
-      const activeInSplit = Boolean(split?.ids.includes(config.activeServiceId));
+      const split = splitOf(serviceId);
+      const activeSplit = splitOf(config.activeServiceId);
+      const inSplit = Boolean(split);
+      const activeInSplit = Boolean(activeSplit);
       const target = config.services.find((s) => s.id === serviceId);
       const active = config.services.find((s) => s.id === config.activeServiceId);
       const canSplit =
@@ -1026,7 +1130,7 @@ function registerIpc() {
         active.id !== serviceId &&
         !target.disabled &&
         !active.disabled;
-      const canAdd = canSplit && activeInSplit && split.ids.length < SPLIT_MAX;
+      const canAdd = canSplit && activeInSplit && activeSplit.ids.length < SPLIT_MAX;
 
       const template = [
         { label: 'Configurações', click: () => finish('settings') },

@@ -7,6 +7,10 @@ const BACKGROUND_LOAD_DELAY_MS = 3 * 1000;
 const BACKGROUND_LOAD_TIMEOUT_MS = 20 * 1000;
 const RECOVERY_DELAYS_MS = [2000, 5000, 15000, 30000, 60000];
 const RECOVERY_WINDOW_MS = 10 * 60 * 1000;
+// Hidden this long, a heavy page (WhatsApp) may have lost its painted frame: reveal it only
+// after it repaints underneath the one on screen, or after the cap.
+const STAGED_REVEAL_AFTER_MS = 10 * 1000;
+const STAGED_REVEAL_MAX_MS = 300;
 // Chromium ERR_ABORTED: a navigation replaced by another (or sent to the browser).
 const ERR_ABORTED = -3;
 const SPLIT_MAX = 4;
@@ -123,7 +127,7 @@ let state = {
   services: [],
   activeServiceId: null,
   badges: {},
-  split: null,
+  splits: [],
   settings: { hibernationStrategy: 300 },
   recipeBadgeIds: new Set(),
   silencedIds: new Set(),
@@ -256,10 +260,15 @@ function getWebview(serviceId) {
   return els.viewsRoot.querySelector(`webview[data-service-id="${serviceId}"]`);
 }
 
-/** @returns {{ ids: string[], ratio: number, rowRatio: number } | null} */
-function splitIds() {
-  const split = state.split;
-  if (!split || !Array.isArray(split.ids) || split.ids.length < 2) return null;
+/**
+ * The split `serviceId` belongs to (several can exist; a service is in at most one).
+ * @returns {{ ids: string[], ratio: number, rowRatio: number } | null}
+ */
+function splitOf(serviceId) {
+  const split = (state.splits || []).find(
+    (s) => Array.isArray(s?.ids) && s.ids.length >= 2 && s.ids.includes(serviceId)
+  );
+  if (!split) return null;
   return {
     ids: split.ids,
     ratio: Number(split.ratio) || 0.5,
@@ -267,6 +276,12 @@ function splitIds() {
   };
 }
 
+/** The split on screen: the focused service's, if it has one. */
+function splitIds() {
+  return splitOf(state.activeServiceId);
+}
+
+/** In the split on screen. */
 function isInSplit(serviceId) {
   return Boolean(splitIds()?.ids.includes(serviceId));
 }
@@ -352,6 +367,7 @@ function createWebview(service) {
   if (els.splitDivider) els.viewsRoot.appendChild(els.splitDivider);
   if (els.splitDividerRow) els.viewsRoot.appendChild(els.splitDividerRow);
   applyWebviewMute(webview, service);
+  keepPaneSize(webview);
   return webview;
 }
 
@@ -459,9 +475,14 @@ async function loadInBackground() {
   }
 }
 
+/** @type {Map<string, number>} when each webview last left the screen */
+const hiddenAt = new Map();
+let revealSeq = 0;
+
 function setWebviewVisible(serviceId, visible) {
   const webview = getWebview(serviceId);
   if (!webview) return;
+  if (!visible && webview.classList.contains('is-active')) hiddenAt.set(serviceId, Date.now());
   webview.classList.toggle('is-active', visible);
   webview.classList.toggle('is-hidden', !visible);
   delete webview.dataset.splitSlot;
@@ -479,6 +500,32 @@ function setSplitGeometry(el, count, ratio, rowRatio) {
   el.style.setProperty('--split-row', String(rowRatio));
 }
 
+/** Width and height of pane `slot` as fractions of the stage (same layouts as the CSS). */
+function paneSize(slot, count, ratio, rowRatio) {
+  const left = count === 4 ? slot % 2 === 0 : slot === 0;
+  const w = left ? ratio : 1 - ratio;
+  if (count === 2 || (count === 3 && slot === 0)) return { w, h: 1 };
+  const top = count === 4 ? slot < 2 : slot === 1;
+  return { w, h: top ? rowRatio : 1 - rowRatio };
+}
+
+/**
+ * Off screen, a split member keeps its pane size: back in the split it would otherwise be
+ * resized from full stage and repaint, flashing the empty stage.
+ */
+function keepPaneSize(node) {
+  const split = splitOf(node.dataset.serviceId);
+  if (!split || node.classList.contains('is-active')) {
+    node.style.width = '';
+    node.style.height = '';
+    return;
+  }
+  const slot = split.ids.indexOf(node.dataset.serviceId);
+  const { w, h } = paneSize(slot, split.ids.length, split.ratio, split.rowRatio);
+  node.style.width = `${w * 100}%`;
+  node.style.height = `${h * 100}%`;
+}
+
 function applySplitLayout() {
   const split = splitIds();
   const showSplit = activeInSplit();
@@ -492,8 +539,11 @@ function applySplitLayout() {
     const slot = showSplit ? split.ids.indexOf(node.dataset.serviceId) : -1;
     if (slot === -1) {
       delete node.dataset.splitSlot;
+      keepPaneSize(node);
       continue;
     }
+    node.style.width = '';
+    node.style.height = '';
     node.dataset.splitSlot = String(slot);
     node.classList.add('is-active');
     node.classList.remove('is-hidden');
@@ -512,10 +562,82 @@ function setBadgeCount(serviceId, count) {
     .catch(() => {});
 }
 
+/** Resolves once the guest has run two frames, i.e. it has painted again. */
+function guestRepainted(webview) {
+  try {
+    return webview.executeJavaScript(
+      'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))'
+    );
+  } catch {
+    return Promise.resolve();
+  }
+}
+
+/** Where each on-screen webview sits, relative to the stage. */
+function shownRects() {
+  const root = els.viewsRoot.getBoundingClientRect();
+  const rects = new Map();
+  for (const el of els.viewsRoot.querySelectorAll('webview.is-active')) {
+    const r = el.getBoundingClientRect();
+    rects.set(el, { left: r.left - root.left, top: r.top - root.top, w: r.width, h: r.height });
+  }
+  return rects;
+}
+
+function clearStaging() {
+  for (const el of els.viewsRoot.querySelectorAll('.is-leaving, .is-preparing')) {
+    el.classList.remove('is-leaving', 'is-preparing');
+    if (el.dataset.pinned) {
+      delete el.dataset.pinned;
+      el.style.left = '';
+      el.style.top = '';
+      keepPaneSize(el);
+    }
+  }
+}
+
+/**
+ * Webviews coming on screen may need a repaint first (several split panes at once, or a heavy
+ * page hidden for a while), which flashes the empty stage. Keep what was on screen pinned on
+ * top until the newcomers repaint in place underneath.
+ */
+function stageReveal(rectsBefore) {
+  const seq = ++revealSeq;
+  clearStaging();
+  const shownNow = [...els.viewsRoot.querySelectorAll('webview.is-active')];
+  const incoming = shownNow.filter((el) => !rectsBefore.has(el));
+  const leaving = [...rectsBefore.keys()].filter((el) => el.isConnected && !shownNow.includes(el));
+  if (!incoming.length || !leaving.length) return;
+  // Into or out of a split: always. Single to single: only after a long time hidden.
+  if (!activeInSplit() && leaving.length === 1) {
+    const since = hiddenAt.get(state.activeServiceId);
+    if (!since || Date.now() - since < STAGED_REVEAL_AFTER_MS) return;
+  }
+
+  for (const el of incoming) el.classList.add('is-preparing');
+  for (const el of leaving) {
+    const r = rectsBefore.get(el);
+    el.dataset.pinned = '1';
+    el.style.left = `${r.left}px`;
+    el.style.top = `${r.top}px`;
+    el.style.width = `${r.w}px`;
+    el.style.height = `${r.h}px`;
+    el.classList.add('is-leaving');
+  }
+  const done = () => {
+    if (seq === revealSeq) clearStaging();
+  };
+  Promise.race([
+    Promise.all(incoming.map(guestRepainted)),
+    new Promise((r) => setTimeout(r, STAGED_REVEAL_MAX_MS)),
+  ]).then(done, done);
+}
+
 function syncWebviews() {
   const ids = new Set(state.services.map((s) => s.id));
   const now = Date.now();
   const split = splitIds();
+  const rectsBefore = shownRects();
 
   for (const node of [...els.viewsRoot.querySelectorAll('webview')]) {
     if (!ids.has(node.dataset.serviceId)) node.remove();
@@ -551,6 +673,7 @@ function syncWebviews() {
   }
 
   applySplitLayout();
+  stageReveal(rectsBefore);
   refreshMutes();
   updateDisabledView();
   updateNavBar();
@@ -858,9 +981,8 @@ function applyBackgroundThrottling(webview, throttle) {
 }
 
 function updateSplitFocus(activeId) {
-  const inSplit = isInSplit(activeId);
-  const pair = els.list.querySelector('.service-btn.is-split-pair');
-  if (pair) {
+  for (const pair of els.list.querySelectorAll('.service-btn.is-split-pair')) {
+    const inSplit = unitIds(pair).includes(activeId);
     pair.classList.toggle('active', inSplit);
     for (const half of pair.querySelectorAll('.split-half')) {
       half.classList.toggle('is-focused', inSplit && half.dataset.id === activeId);
@@ -1054,6 +1176,9 @@ function splitDropPlan() {
     }
     return { count: zones.length, zones };
   }
+  // A pane of a split that isn't on screen: reorder it on the sidebar icon instead —
+  // pairing it with the focused service here would break that split up.
+  if (splitOf(dragged.id)) return null;
   const active = activeService();
   if (!active || active.disabled || active.id === dragged.id) return null;
   return {
@@ -1110,9 +1235,29 @@ function endDrag() {
 }
 
 function clearDropMarks() {
-  for (const el of els.list.querySelectorAll('.drop-before, .drop-after')) {
-    el.classList.remove('drop-before', 'drop-after');
+  for (const el of els.list.querySelectorAll('.drop-before, .drop-after, .is-swap-over')) {
+    el.classList.remove('drop-before', 'drop-after', 'is-swap-over');
   }
+}
+
+/** A split pane dropped on another pane of the same sidebar icon: swap the two. */
+function swapTarget(e) {
+  const half = e.target.closest?.('.split-half');
+  if (!half || !dragServiceId || !dragUnit || dragUnit.length < 2) return null;
+  const id = half.dataset.id;
+  if (id === dragServiceId || !dragUnit.includes(id)) return null;
+  return half;
+}
+
+function swapPanes(targetId) {
+  const ids = [...dragUnit];
+  const from = ids.indexOf(dragServiceId);
+  const to = ids.indexOf(targetId);
+  if (from === -1 || to === -1) return;
+  ids[from] = targetId;
+  ids[to] = dragServiceId;
+  const focusId = ids.includes(state.activeServiceId) ? state.activeServiceId : null;
+  window.orbit.setSplit(ids, focusId).catch(() => {});
 }
 
 function dropTarget(e) {
@@ -1141,8 +1286,13 @@ function setupListReorder() {
     if (!dragUnit) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
-    const target = dropTarget(e);
     clearDropMarks();
+    const swap = swapTarget(e);
+    if (swap) {
+      swap.classList.add('is-swap-over');
+      return;
+    }
+    const target = dropTarget(e);
     if (target) target.el.classList.add(target.after ? 'drop-after' : 'drop-before');
   });
   els.list.addEventListener('dragleave', (e) => {
@@ -1151,6 +1301,12 @@ function setupListReorder() {
   els.list.addEventListener('drop', (e) => {
     if (!dragUnit) return;
     e.preventDefault();
+    const swap = swapTarget(e);
+    if (swap) {
+      swapPanes(swap.dataset.id);
+      endDrag();
+      return;
+    }
     const target = dropTarget(e);
     const moving = dragUnit;
     endDrag();
@@ -1172,13 +1328,14 @@ function renderList() {
   els.list.innerHTML = '';
   const hasServices = state.services.length > 0;
   els.empty.hidden = hasServices;
-  const split = splitIds();
-  let splitInserted = false;
+  const inserted = new Set();
 
   for (const svc of state.services) {
-    if (split?.ids.includes(svc.id)) {
-      if (splitInserted) continue;
-      splitInserted = true;
+    const split = splitOf(svc.id);
+    if (split) {
+      const key = split.ids.join(',');
+      if (inserted.has(key)) continue;
+      inserted.add(key);
       const pair = createSplitPairButton(split);
       if (pair) els.list.appendChild(pair);
       continue;
@@ -1189,16 +1346,14 @@ function renderList() {
   }
 }
 
-function sameSplit(a, b) {
-  if (!a && !b) return true;
-  if (!a || !b) return false;
-  return (a.ids || []).join(',') === (b.ids || []).join(',');
+function splitsKey(splits) {
+  return (splits || []).map((s) => (s.ids || []).join(',')).join('|');
 }
 
 function applyState(next) {
   const prev = state;
   const nextServices = next.services || [];
-  const nextSplit = next.split || null;
+  const nextSplits = Array.isArray(next.splits) ? next.splits : [];
   const nextActive = next.activeServiceId ?? null;
   const nextSettings = next.settings || prev.settings || { hibernationStrategy: 300 };
   const nextRecipeIds = new Set(next.recipeBadgeIds || [...prev.recipeBadgeIds]);
@@ -1217,23 +1372,21 @@ function applyState(next) {
         s.disabled === n.disabled
       );
     });
-  const splitSame = sameSplit(prev.split, nextSplit);
-  const prevInSplit = Boolean(prev.split?.ids?.includes(prev.activeServiceId));
-  const nextInSplit = Boolean(nextSplit?.ids?.includes(nextActive));
+  const splitsSame = splitsKey(prev.splits) === splitsKey(nextSplits);
+  const prevSplit = splitOf(prev.activeServiceId);
   const onlyFocusChanged =
     servicesSame &&
-    splitSame &&
-    Boolean(nextSplit) &&
+    splitsSame &&
+    Boolean(prevSplit) &&
     prev.activeServiceId !== nextActive &&
-    prevInSplit &&
-    nextInSplit;
+    prevSplit.ids.includes(nextActive);
 
   state = {
     services: nextServices,
     activeServiceId: nextActive,
     // Badges come from page titles / badges:updated — don't let config broadcasts wipe them.
     badges: prev.services.length === 0 ? { ...(next.badges || {}) } : { ...(prev.badges || {}) },
-    split: nextSplit,
+    splits: nextSplits,
     settings: nextSettings,
     recipeBadgeIds: nextRecipeIds,
     silencedIds: next.silencedIds ? new Set(next.silencedIds) : prev.silencedIds,
@@ -1285,7 +1438,7 @@ async function handleContextMenu(serviceId, x, y) {
   if (!action) return;
   if (action === 'settings') await openSettings(serviceId);
   else if (action === 'split') await window.orbit.splitWith(serviceId);
-  else if (action === 'unsplit') await window.orbit.clearSplit();
+  else if (action === 'unsplit') await window.orbit.clearSplit(serviceId);
   else if (action === 'split-remove') await window.orbit.removeFromSplit(serviceId);
   else if (action === 'reload') getWebview(serviceId)?.reload();
   else if (action === 'clear') {
@@ -1328,7 +1481,10 @@ function setupSplitDivider() {
       const pos = axis === 'x' ? e.clientX - rect.left : e.clientY - rect.top;
       const value = Math.min(0.8, Math.max(0.2, pos / size));
       els.viewsRoot.style.setProperty(cssVar, String(value));
-      if (state.split) state.split = { ...state.split, [key]: value };
+      const shown = splitIds();
+      state.splits = state.splits.map((s) =>
+        shown && s.ids.join(',') === shown.ids.join(',') ? { ...s, [key]: value } : s
+      );
     };
 
     const onUp = () => {

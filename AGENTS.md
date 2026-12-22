@@ -44,7 +44,7 @@ src/renderer/
   index.html / styles.css
 ```
 
-Config do usuário: `~/.config/orbit-space/config.json` (`services`, `activeServiceId`, `settings`, `split`).
+Config do usuário: `~/.config/orbit-space/config.json` (`services`, `activeServiceId`, `settings`, `splits`).
 
 ## Arquitetura em uma frase
 
@@ -52,7 +52,7 @@ Main é fonte de verdade da config → `broadcast()` (`config:updated`) → rend
 
 ## Split (comportamento obrigatório)
 
-Estado: `config.split = { ids, ratio, rowRatio }` — `ids` com **2 a 4** serviços (`SPLIT_MAX`), na ordem das partes; `ratio` = divisão de colunas, `rowRatio` = divisão de linhas (clampados 0.2–0.8). Configs antigas `{ leftId, rightId }` são convertidas em `normalizeSplit`, que também descarta ids inexistentes/desativados (menos de 2 → `null`).
+Estado: `config.splits = [{ ids, ratio, rowRatio }, …]` — **vários splits coexistem**; cada serviço está em no máximo um (`normalizeSplits`: o primeiro que o lista ganha). `ids` com **2 a 4** serviços (`SPLIT_MAX`), na ordem das partes; `ratio` = divisão de colunas, `rowRatio` = divisão de linhas (clampados 0.2–0.8). Configs antigas com um só `config.split` (ou `{ leftId, rightId }`) são migradas no `loadConfig`/import; `normalizeSplit` descarta ids inexistentes/desativados (menos de 2 → `null`). Main: `splitOf(id)` acha o split de um serviço; toda mudança passa por `replaceSplit(base, next)`, que tira os ids de `next` dos outros splits (sobrando 1, aquele split acaba) e mantém o resto. Renderer: `splitOf(id)`; `splitIds()` = split **na tela** (o do ativo).
 
 Layouts (geometria em CSS: `:is(.views-root, .split-drop).split-nN > [data-split-slot]`, vars `--split-ratio` / `--split-row`):
 
@@ -61,15 +61,15 @@ Layouts (geometria em CSS: `:is(.views-root, .split-drop).split-nN > [data-split
 
 Regras:
 
-- **Criar / adicionar:** menu de contexto noutro serviço → `split:with`. Se o ativo está no split e há < 4 partes → “Adicionar ao split” (vai para o fim). Se o ativo não está no split → “Abrir em split” = novo split [ativo, alvo] (substitui o anterior).
-- **Arrastar:** ao arrastar um serviço da lateral aparece `#split-drop` sobre o stage (acima dos webviews, que engoliriam o drag) com zonas no layout resultante (`splitDropPlan`): substituir uma parte, “Adicionar ao split” (parte nova, se < 4), ou “Abrir em split” quando só um serviço está na tela. Arrastar um **quadrante** do ícone do split troca as duas partes de lugar. Soltar → `split:set { ids, focusId }` (main valida 2–4 ids válidos).
+- **Criar / adicionar:** menu de contexto noutro serviço → `split:with`. Se o ativo está no split e há < 4 partes → “Adicionar ao split” (vai para o fim). Se o ativo não está em split → “Abrir em split” = novo split [ativo, alvo]; os outros splits **continuam**. Só oferecido para alvo que não está em nenhum split.
+- **Arrastar:** ao arrastar um serviço da lateral aparece `#split-drop` sobre o stage (acima dos webviews, que engoliriam o drag) com zonas no layout resultante (`splitDropPlan`): substituir uma parte, “Adicionar ao split” (parte nova, se < 4), ou “Abrir em split” quando só um serviço está na tela. Quadrante de um split que **não** está na tela não mostra zonas (desmontaria aquele split). Arrastar um **quadrante** sobre a área do split na tela troca as partes; soltar um quadrante sobre **outro quadrante do mesmo ícone** na lateral também troca (`swapTarget` / `swapPanes`, funciona mesmo com o split fora da tela). Soltar → `split:set { ids, focusId }`: main edita o split na tela se `ids` o tocam, senão o split que contém todos os `ids`, senão cria um novo; só muda o ativo se `focusId` estiver em `ids`.
 - **Remover uma parte:** “Remover do split” (`split:remove`, só com > 2), remover ou desativar o serviço. Ficando 1, o split acaba.
-- **Sair:** `split:clear` (“Sair do split”).
+- **Sair:** `split:clear(serviceId)` (“Sair do split”) desfaz só o split daquele serviço.
 - **Selecionar um serviço fora do split** ou **adicionar um serviço novo**: **não** limpa o split. Só muda `activeServiceId`; a área principal mostra o focado em tela cheia até voltar a focar um membro.
 - Na lateral, o split vira **um** controle `is-split-pair split-nN` desenhado no mesmo layout do stage, com uma célula clicável (e arrastável) por serviço (`createSplitPairButton` / `createHalf`).
 - Reordenar: arrastar na lateral (HTML5 DnD em `setupListReorder`) → `services:reorder` com todos os ids na nova ordem; o split inteiro se move junto (fica adjacente). Main valida que é uma permutação, persiste e faz `broadcast()`. A ordem da lateral também define a ordem do carregamento em segundo plano e do `Ctrl+Tab`.
 - Layout visual: `activeInSplit()` — split só aparece na área principal quando o ativo é membro.
-- `split:ratio` (`{ ratio, rowRatio }`) persiste **sem** `broadcast()` (rebuild da sidebar derrubaria o foco UI).
+- `split:ratio` (`{ ratio, rowRatio }`, do split na tela) persiste **sem** `broadcast()` (rebuild da sidebar derrubaria o foco UI).
 
 Armadilha já corrigida: `service:add` **não** deve chamar `clearSplit()`.
 
@@ -88,6 +88,9 @@ Armadilha já corrigida: `service:add` **não** deve chamar `clearSplit()`.
 - Ao iniciar, o ativo carrega primeiro; depois de ~3s `loadInBackground()` monta, **um por vez e na ordem da lateral**, os serviços sem `hibernate` e não desativados (para badges/notificações funcionarem sem abrir cada um).
 - Por serviço: `hibernate` (bool). Global: `settings.hibernationStrategy` em segundos (`60|300|600|1800`, default 300).
 - Nunca descarregar ativo/split visível (`isServiceInUse`) **nem** se `mediaPlaying`.
+- Webviews inativos ficam fora da tela (`left: -120vw`), não `display: none`. Ao voltar para a tela eles podem precisar repintar e o stage pisca vazio (preto): sempre ao entrar/sair de um split (várias partes de uma vez) e, sem split, numa página pesada escondida há muito tempo. Duas defesas:
+  - `keepPaneSize`: membro de split fora da tela mantém o tamanho da sua parte (inline `width`/`height` em %), senão voltaria de tela cheia para a parte e teria que refazer o layout.
+  - `stageReveal`: o que estava na tela fica fixo por cima (`.is-leaving`, posição/tamanho anteriores em px inline) enquanto quem entra repinta no lugar por baixo (`.is-preparing`), até 2 rAF de cada guest ou 300ms. Sempre quando há split de um dos lados; de um serviço para outro só se o novo ficou escondido ≥ 10s (`STAGED_REVEAL_AFTER_MS`).
 - Ao hibernar, `destroyWebview` guarda a URL atual (`lastUrls`) e o serviço acorda nessa página. Remover/desativar usa `keepPage: false`.
 - `disabled`: serviço não carrega, não notifica, fica cinza na lateral; ativo desativado mostra `#disabled-view` com “Ativar”. Ctrl+Tab pula desativados.
 - Recuperação: `render-process-gone` e `did-fail-load` (main frame, exceto `-3` ERR_ABORTED) → `scheduleRecovery` com backoff 2s/5s/15s/30s/60s, no máximo 5 tentativas em 10 min. Evento `online` recarrega na hora.
@@ -113,6 +116,7 @@ Armadilha já corrigida: `service:add` **não** deve chamar `clearSplit()`.
 ## Links e downloads
 
 - Link (`window.open` ou navegação para outro host) cujo host é **exatamente** o da URL de outro serviço abre nesse serviço (`serviceForUrl` → `service:open-url`). Mesmo host do serviço de origem nunca roteia. Mais de um candidato só resolve dentro do mesmo perfil; senão vai para o navegador (evita conta errada). Com `linksInServices: false` no serviço de origem, esses links também vão para o navegador padrão. Qualquer outro link externo (popup ou navegação para outro site) sempre abre no navegador padrão.
+- Exceção: login/OAuth (`isAuthUrl`: `accounts.google.com`, Apple, Microsoft, ou URL com `redirect_uri`/`client_id`+`response_type`/caminho `oauth|authorize|sso|saml`) fica **dentro** do serviço — navegação no próprio webview, popup vira janela filha com a mesma sessão (`attachAuthPopup`). No navegador o login nunca volta para o app. Enquanto está numa página de login, qualquer navegação é permitida, e voltar para o site do próprio serviço (`service.url`) também.
 - Downloads: com `settings.askDownloadLocation` (default true) o Electron abre o diálogo nativo (`setSaveDialogOptions`) na última pasta escolhida (`settings.lastDownloadDir`, persistido sem broadcast); a entrada só entra na barra depois de escolher o caminho, e cancelar não deixa rastro. Desligado: salvos direto em `~/Downloads` (nome único). Barra `#downloads-bar` no rodapé do stage com progresso/cancelar/abrir/mostrar na pasta, progresso na taskbar, notificação nativa ao concluir.
 - Barras (`#nav-bar`, `#find-bar`, `#notice-bar`, `#downloads-bar`) ficam **no fluxo** do `.stage` (flex column), nunca sobre o webview.
 
@@ -124,7 +128,7 @@ Armadilha já corrigida: `service:add` **não** deve chamar `clearSplit()`.
 
 - `enableTray: false` = sem ícone na bandeja e o X **encerra o app** (`window-all-closed` → `app.quit`); `closeToTray`/`minimizeToTray` só valem com a bandeja ligada (na UI ficam escondidas, `#tray-options`).
 - `openAtLogin`: Linux escreve `~/.config/autostart/orbit-space.desktop` com `--hidden` (abre só na bandeja se ela estiver ligada). Single instance lock: segunda execução foca a janela.
-- Export/import (`config:export` / `config:import`): JSON com `services`, `settings`, `split`; **sem** `proxyPassword`. Importar substitui serviços e preferências; ids iguais mantêm a sessão.
+- Export/import (`config:export` / `config:import`): JSON com `services`, `settings`, `splits` (aceita o `split` antigo); **sem** `proxyPassword`. Importar substitui serviços e preferências; ids iguais mantêm a sessão.
 
 ## Atalhos (main, `shortcuts.js`)
 

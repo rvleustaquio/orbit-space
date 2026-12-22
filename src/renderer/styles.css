@@ -211,6 +211,10 @@ body {
   opacity: 0.4;
 }
 
+.split-half.is-swap-over {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
 .split-half.is-focused {
   background: color-mix(in srgb, var(--svc-color, var(--accent)) 38%, var(--bg-elevated));
 }
@@ -673,6 +677,18 @@ body {
   width: 100%;
   pointer-events: auto;
   z-index: 2;
+}
+
+/* Staged switch (stageReveal): the new service repaints in place underneath while the
+   previous one stays on top for a moment. */
+.service-webview.is-preparing {
+  z-index: 1;
+}
+
+.service-webview.is-leaving {
+  left: 0;
+  pointer-events: none;
+  z-index: 3;
 }
 
 .views-root.is-split .service-webview[data-split-slot] {

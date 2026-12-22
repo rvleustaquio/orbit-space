@@ -41,7 +41,7 @@ contextBridge.exposeInMainWorld('orbit', {
   exportConfig: () => ipcRenderer.invoke('config:export'),
   importConfig: () => ipcRenderer.invoke('config:import'),
   splitWith: (serviceId) => ipcRenderer.invoke('split:with', serviceId),
-  clearSplit: () => ipcRenderer.invoke('split:clear'),
+  clearSplit: (serviceId) => ipcRenderer.invoke('split:clear', serviceId),
   getCredentialsSummary: (serviceId) => ipcRenderer.invoke('credentials:summary', serviceId),
   setCredentials: (id, username, password) =>
     ipcRenderer.invoke('credentials:set', { id, username, password }),

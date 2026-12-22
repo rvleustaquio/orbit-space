@@ -30,7 +30,7 @@ const DEFAULT_CONFIG = {
   services: [],
   activeServiceId: null,
   settings: { ...DEFAULT_SETTINGS },
-  split: null,
+  splits: [],
 };
 
 function normalizeHibernationStrategy(value) {
@@ -107,6 +107,26 @@ function normalizeSplit(split, services = []) {
   };
 }
 
+/**
+ * Several splits can coexist; a service belongs to at most one (the first that lists it).
+ * Older configs stored a single `split`.
+ * @returns {{ ids: string[], ratio: number, rowRatio: number }[]}
+ */
+function normalizeSplits(splits, services = [], legacySplit = null) {
+  const raw = Array.isArray(splits) ? splits : legacySplit ? [legacySplit] : [];
+  const taken = new Set();
+  const out = [];
+  for (const entry of raw) {
+    const split = normalizeSplit(entry, services);
+    if (!split) continue;
+    const ids = split.ids.filter((id) => !taken.has(id));
+    if (ids.length < 2) continue;
+    for (const id of ids) taken.add(id);
+    out.push({ ...split, ids });
+  }
+  return out;
+}
+
 function normalizeProxyPort(port) {
   const n = Number(port);
   if (!Number.isFinite(n) || n <= 0 || n > 65535) return 0;
@@ -167,18 +187,19 @@ function configPath() {
 
 function loadConfig() {
   try {
-    const raw = fs.readFileSync(configPath(), 'utf8');
-    const parsed = { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+    const raw = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
+    const parsed = { ...DEFAULT_CONFIG, ...raw };
     parsed.services = (parsed.services || []).map(normalizeService);
     parsed.settings = normalizeSettings(parsed.settings);
-    parsed.split = normalizeSplit(parsed.split, parsed.services);
+    parsed.splits = normalizeSplits(raw.splits, parsed.services, raw.split);
+    delete parsed.split;
     return parsed;
   } catch {
     return {
       ...DEFAULT_CONFIG,
       services: [],
       settings: { ...DEFAULT_SETTINGS },
-      split: null,
+      splits: [],
     };
   }
 }
@@ -191,8 +212,9 @@ function saveConfig(config) {
     ...config,
     services,
     settings: normalizeSettings(config.settings),
-    split: normalizeSplit(config.split, services),
+    splits: normalizeSplits(config.splits, services),
   };
+  delete toSave.split;
   fs.writeFileSync(configPath(), JSON.stringify(toSave, null, 2), 'utf8');
 }
 
@@ -202,6 +224,7 @@ module.exports = {
   normalizeService,
   normalizeSettings,
   normalizeSplit,
+  normalizeSplits,
   normalizeZoom,
   clampRatio,
   SPLIT_MAX,
