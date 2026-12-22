@@ -934,6 +934,103 @@ body.is-overlay .split-divider-row {
   width: min(640px, calc(100vw - 48px));
 }
 
+.modal.modal-tabs {
+  width: min(780px, calc(100vw - 48px));
+}
+
+.settings-layout {
+  display: grid;
+  grid-template-columns: 170px 1fr;
+  height: min(440px, calc(100vh - 200px));
+  min-height: 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  margin: 0 -22px;
+}
+
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 10px;
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+
+.settings-tab {
+  appearance: none;
+  border: none;
+  border-radius: 8px;
+  padding: 9px 12px;
+  text-align: left;
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.settings-tab:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.settings-tab.is-active {
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.settings-panels {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 22px;
+}
+
+.settings-panel[hidden] {
+  display: none;
+}
+
+#tray-options {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+#tray-options[hidden] {
+  display: none;
+}
+
+.settings-panel h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+@media (max-width: 560px) {
+  .settings-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+
+  .settings-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .settings-tab {
+    white-space: nowrap;
+  }
+}
+
 .modal::backdrop {
   background: rgba(4, 6, 10, 0.78);
 }

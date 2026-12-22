@@ -135,7 +135,7 @@ Capturados com `before-input-event` na janela **e** em cada webview (teclas digi
 - `Ctrl +` / `Ctrl -` / `Ctrl 0` — zoom do serviço (persistido sem broadcast, reaplicado em `did-finish-load`).
 - `Ctrl+R` / `F5` recarregar, `Ctrl+Shift+R` sem cache, `Alt+←` / `Alt+→` voltar/avançar.
 - `Ctrl+F` — busca na página do serviço focado (`ui:find` → `#find-bar` no renderer, `webview.findInPage`). Enter/Shift+Enter próximo/anterior, Esc fecha. Fecha sozinha ao trocar de serviço ou navegar.
-- Menu de contexto dentro do serviço (`context-menu` do webview no main): só aparece com texto selecionado, item “Copiar”. Páginas com menu próprio (cancelam `contextmenu`) não disparam.
+- Menu de contexto dentro do serviço (`context-menu` do webview no main): palavra com erro de ortografia → até 5 sugestões (`replaceMisspelling`) + “Adicionar ao dicionário”; texto selecionado → “Copiar”; campo editável → “Recortar”/“Colar” conforme `editFlags`. Sem nenhum item, não abre. Páginas com menu próprio (cancelam `contextmenu`) não disparam.
 - Testar atalhos: CDP `Input.dispatchKeyEvent` **não** passa pelo `before-input-event`; use `webContents.sendInputEvent` no main.
 
 ## Perfis (sessões)

@@ -1109,11 +1109,46 @@ app.on('web-contents-created', (_event, contents) => {
 /** Pages that draw their own menu cancel `contextmenu`, so this only shows where they don't. */
 function attachTextContextMenu(contents) {
   contents.on('context-menu', (_event, params) => {
-    if (!params.selectionText || !params.selectionText.trim()) return;
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    Menu.buildFromTemplate([
-      { label: 'Copiar', accelerator: 'CmdOrCtrl+C', click: () => contents.copy() },
-    ]).popup({ window: mainWindow });
+    const template = [];
+    const word = params.misspelledWord;
+    if (word) {
+      const suggestions = (params.dictionarySuggestions || []).slice(0, 5);
+      for (const suggestion of suggestions) {
+        template.push({
+          label: suggestion,
+          click: () => contents.replaceMisspelling(suggestion),
+        });
+      }
+      if (!suggestions.length) template.push({ label: 'Sem sugestões', enabled: false });
+      template.push(
+        { type: 'separator' },
+        {
+          label: 'Adicionar ao dicionário',
+          click: () => contents.session.addWordToSpellCheckerDictionary(word),
+        }
+      );
+    }
+    const flags = params.editFlags || {};
+    const hasSelection = Boolean(params.selectionText && params.selectionText.trim());
+    const editItems = [];
+    if (params.isEditable && flags.canCut && hasSelection) {
+      editItems.push({
+        label: 'Recortar',
+        accelerator: 'CmdOrCtrl+X',
+        click: () => contents.cut(),
+      });
+    }
+    if (hasSelection) {
+      editItems.push({ label: 'Copiar', accelerator: 'CmdOrCtrl+C', click: () => contents.copy() });
+    }
+    if (params.isEditable && flags.canPaste) {
+      editItems.push({ label: 'Colar', accelerator: 'CmdOrCtrl+V', click: () => contents.paste() });
+    }
+    if (template.length && editItems.length) template.push({ type: 'separator' });
+    template.push(...editItems);
+    if (!template.length) return;
+    Menu.buildFromTemplate(template).popup({ window: mainWindow });
   });
 }
 

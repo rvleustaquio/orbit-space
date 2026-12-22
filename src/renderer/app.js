@@ -1606,7 +1606,45 @@ function updateTrayOptions() {
   els.trayOptions.hidden = !els.setEnableTray.checked;
 }
 
+function selectSettingsTab(dialog, panelId) {
+  const tabs = [...dialog.querySelectorAll('.settings-tab')];
+  const target = tabs.find((t) => t.dataset.panel === panelId) || tabs[0];
+  if (!target) return;
+  for (const tab of tabs) {
+    const active = tab === target;
+    tab.classList.toggle('is-active', active);
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+  }
+  for (const panel of dialog.querySelectorAll('.settings-panel')) {
+    panel.hidden = panel.dataset.panel !== target.dataset.panel;
+  }
+  const scroller = dialog.querySelector('.settings-panels');
+  if (scroller) scroller.scrollTop = 0;
+  return target;
+}
+
+function setupSettingsTabs(dialog) {
+  const nav = dialog.querySelector('.settings-nav');
+  if (!nav) return;
+  nav.addEventListener('click', (e) => {
+    const tab = e.target.closest('.settings-tab');
+    if (tab) selectSettingsTab(dialog, tab.dataset.panel);
+  });
+  nav.addEventListener('keydown', (e) => {
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const tabs = [...nav.querySelectorAll('.settings-tab')];
+    const i = tabs.indexOf(nav.querySelector('.settings-tab.is-active'));
+    const next = tabs[(i + step + tabs.length) % tabs.length];
+    selectSettingsTab(dialog, next.dataset.panel)?.focus();
+  });
+  selectSettingsTab(dialog);
+}
+
 async function openAppSettings() {
+  selectSettingsTab(els.modalAppSettings);
   const settings = await window.orbit.getSettings();
   els.setStartMaximized.checked = Boolean(settings?.startMaximized);
   if (els.setHibernationStrategy) {
@@ -1746,6 +1784,7 @@ function closeAppSettings() {
 
 els.modalAppSettings.addEventListener('close', () => popOverlay());
 els.setEnableTray.addEventListener('change', updateTrayOptions);
+setupSettingsTabs(els.modalAppSettings);
 
 async function init() {
   await loadPresets();

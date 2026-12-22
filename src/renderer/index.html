@@ -409,7 +409,7 @@
       </form>
     </dialog>
 
-    <dialog id="modal-app-settings" class="modal">
+    <dialog id="modal-app-settings" class="modal modal-tabs">
       <form id="form-app-settings" method="dialog">
         <header class="modal-header">
           <h2>Configurações do app</h2>
@@ -422,87 +422,145 @@
             ×
           </button>
         </header>
-        <div class="field switch-field">
-          <div>
-            <label for="set-start-maximized">Iniciar maximizado</label>
-            <p class="field-hint">Abre a janela em tela maximizada ao iniciar o Orbit Space.</p>
-          </div>
-          <input id="set-start-maximized" name="startMaximized" type="checkbox" />
-        </div>
-        <div class="field switch-field">
-          <div>
-            <label for="set-open-at-login">Abrir ao iniciar o sistema</label>
-            <p class="field-hint">Inicia escondido na bandeja (se a bandeja estiver ligada).</p>
-          </div>
-          <input id="set-open-at-login" name="openAtLogin" type="checkbox" />
-        </div>
-        <div class="field switch-field">
-          <div>
-            <label for="set-show-nav-bar">Barra de navegação</label>
-            <p class="field-hint">Endereço, voltar, avançar e recarregar acima do serviço.</p>
-          </div>
-          <input id="set-show-nav-bar" name="showNavBar" type="checkbox" />
-        </div>
-        <div class="field switch-field">
-          <div>
-            <label for="set-ask-download">Perguntar onde salvar cada download</label>
-            <p class="field-hint">Desligado, os arquivos vão direto para a pasta Downloads.</p>
-          </div>
-          <input id="set-ask-download" name="askDownloadLocation" type="checkbox" />
-        </div>
-        <div class="field switch-field">
-          <div>
-            <label for="set-hide-content-global">Ocultar conteúdo das notificações</label>
-            <p class="field-hint">Vale para todos os serviços (útil ao compartilhar a tela).</p>
-          </div>
-          <input id="set-hide-content-global" name="hideNotificationContent" type="checkbox" />
-        </div>
-        <div class="field">
-          <label for="set-hibernation-strategy">Hibernar serviços após</label>
-          <select id="set-hibernation-strategy" name="hibernationStrategy">
-            <option value="60">1 minuto</option>
-            <option value="300">5 minutos</option>
-            <option value="600">10 minutos</option>
-            <option value="1800">30 minutos</option>
-          </select>
-          <p class="field-hint">Só vale para serviços com “Hibernar quando inativo” ligado.</p>
-        </div>
-        <div class="field switch-field">
-          <div>
-            <label for="set-enable-tray">Usar a bandeja do sistema</label>
-            <p class="field-hint">
-              Desligado, sem ícone na bandeja: fechar a janela encerra o Orbit por completo.
-            </p>
-          </div>
-          <input id="set-enable-tray" name="enableTray" type="checkbox" />
-        </div>
-        <div id="tray-options">
-          <div class="field switch-field">
-            <div>
-              <label for="set-close-to-tray">Fechar para a bandeja</label>
+        <div class="settings-layout">
+          <nav class="settings-nav" role="tablist" aria-orientation="vertical">
+            <button type="button" class="settings-tab" role="tab" data-panel="general">
+              Geral
+            </button>
+            <button type="button" class="settings-tab" role="tab" data-panel="tray">Bandeja</button>
+            <button type="button" class="settings-tab" role="tab" data-panel="notifications">
+              Notificações
+            </button>
+            <button type="button" class="settings-tab" role="tab" data-panel="performance">
+              Desempenho
+            </button>
+            <button type="button" class="settings-tab" role="tab" data-panel="downloads">
+              Downloads
+            </button>
+            <button type="button" class="settings-tab" role="tab" data-panel="backup">
+              Backup
+            </button>
+          </nav>
+          <div class="settings-panels">
+            <section class="settings-panel" role="tabpanel" data-panel="general">
+              <h3>Geral</h3>
+              <div class="field switch-field">
+                <div>
+                  <label for="set-start-maximized">Iniciar maximizado</label>
+                  <p class="field-hint">
+                    Abre a janela em tela maximizada ao iniciar o Orbit Space.
+                  </p>
+                </div>
+                <input id="set-start-maximized" name="startMaximized" type="checkbox" />
+              </div>
+              <div class="field switch-field">
+                <div>
+                  <label for="set-open-at-login">Abrir ao iniciar o sistema</label>
+                  <p class="field-hint">
+                    Inicia escondido na bandeja (se a bandeja estiver ligada).
+                  </p>
+                </div>
+                <input id="set-open-at-login" name="openAtLogin" type="checkbox" />
+              </div>
+              <div class="field switch-field">
+                <div>
+                  <label for="set-show-nav-bar">Barra de navegação</label>
+                  <p class="field-hint">Endereço, voltar, avançar e recarregar acima do serviço.</p>
+                </div>
+                <input id="set-show-nav-bar" name="showNavBar" type="checkbox" />
+              </div>
+            </section>
+            <section class="settings-panel" role="tabpanel" data-panel="downloads">
+              <h3>Downloads</h3>
+              <div class="field switch-field">
+                <div>
+                  <label for="set-ask-download">Perguntar onde salvar cada download</label>
+                  <p class="field-hint">
+                    Desligado, os arquivos vão direto para a pasta Downloads.
+                  </p>
+                </div>
+                <input id="set-ask-download" name="askDownloadLocation" type="checkbox" />
+              </div>
+            </section>
+            <section class="settings-panel" role="tabpanel" data-panel="notifications">
+              <h3>Notificações</h3>
+              <div class="field switch-field">
+                <div>
+                  <label for="set-hide-content-global">Ocultar conteúdo das notificações</label>
+                  <p class="field-hint">
+                    Vale para todos os serviços (útil ao compartilhar a tela).
+                  </p>
+                </div>
+                <input
+                  id="set-hide-content-global"
+                  name="hideNotificationContent"
+                  type="checkbox"
+                />
+              </div>
               <p class="field-hint">
-                O X esconde a janela e os serviços continuam rodando; saia pelo menu da bandeja.
-                Desligado, o X encerra o app.
+                Não perturbe fica no botão da lateral e no menu da bandeja. Horário de trabalho é
+                configurado em cada serviço.
               </p>
-            </div>
-            <input id="set-close-to-tray" name="closeToTray" type="checkbox" />
+            </section>
+            <section class="settings-panel" role="tabpanel" data-panel="performance">
+              <h3>Desempenho</h3>
+              <div class="field">
+                <label for="set-hibernation-strategy">Hibernar serviços após</label>
+                <select id="set-hibernation-strategy" name="hibernationStrategy">
+                  <option value="60">1 minuto</option>
+                  <option value="300">5 minutos</option>
+                  <option value="600">10 minutos</option>
+                  <option value="1800">30 minutos</option>
+                </select>
+                <p class="field-hint">
+                  Só vale para serviços com “Hibernar quando inativo” ligado.
+                </p>
+              </div>
+            </section>
+            <section class="settings-panel" role="tabpanel" data-panel="tray">
+              <h3>Bandeja do sistema</h3>
+              <div class="field switch-field">
+                <div>
+                  <label for="set-enable-tray">Usar a bandeja do sistema</label>
+                  <p class="field-hint">
+                    Desligado, sem ícone na bandeja: fechar a janela encerra o Orbit por completo.
+                  </p>
+                </div>
+                <input id="set-enable-tray" name="enableTray" type="checkbox" />
+              </div>
+              <div id="tray-options">
+                <div class="field switch-field">
+                  <div>
+                    <label for="set-close-to-tray">Fechar para a bandeja</label>
+                    <p class="field-hint">
+                      O X esconde a janela e os serviços continuam rodando; saia pelo menu da
+                      bandeja. Desligado, o X encerra o app.
+                    </p>
+                  </div>
+                  <input id="set-close-to-tray" name="closeToTray" type="checkbox" />
+                </div>
+                <div class="field switch-field">
+                  <div>
+                    <label for="set-minimize-to-tray">Minimizar para a bandeja</label>
+                  </div>
+                  <input id="set-minimize-to-tray" name="minimizeToTray" type="checkbox" />
+                </div>
+              </div>
+            </section>
+            <section class="settings-panel" role="tabpanel" data-panel="backup">
+              <h3>Backup</h3>
+              <div class="field">
+                <label>Backup da configuração</label>
+                <div class="button-row">
+                  <button type="button" class="ghost-btn" id="btn-export-config">Exportar…</button>
+                  <button type="button" class="ghost-btn" id="btn-import-config">Importar…</button>
+                </div>
+                <p class="field-hint">
+                  Lista de serviços e preferências em JSON. Logins e senhas não vão.
+                </p>
+              </div>
+            </section>
           </div>
-          <div class="field switch-field">
-            <div>
-              <label for="set-minimize-to-tray">Minimizar para a bandeja</label>
-            </div>
-            <input id="set-minimize-to-tray" name="minimizeToTray" type="checkbox" />
-          </div>
-        </div>
-        <div class="field">
-          <label>Backup da configuração</label>
-          <div class="button-row">
-            <button type="button" class="ghost-btn" id="btn-export-config">Exportar…</button>
-            <button type="button" class="ghost-btn" id="btn-import-config">Importar…</button>
-          </div>
-          <p class="field-hint">
-            Lista de serviços e preferências em JSON. Logins e senhas não vão.
-          </p>
         </div>
         <footer class="modal-footer">
           <button type="button" class="ghost-btn" id="btn-cancel-app-settings">Cancelar</button>
