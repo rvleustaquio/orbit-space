@@ -319,6 +319,7 @@ async function autofillLogin() {
     noCredentials = true;
     return;
   }
+  if (creds.retry) return;
   for (const [key, el] of targets) {
     autofilled.add(el);
     if (creds[key] && !el.value) setFieldValue(el, creds[key]);

@@ -225,10 +225,24 @@ function isAuthUrl(url) {
   return /\/(oauth2?|authorize|sso|saml2?|openid-connect)(\/|$)/i.test(u.pathname);
 }
 
-/** Popup from a sign-in button: same session as the service, closes itself when done. */
-function attachAuthPopup(win, service) {
+const AUTH_POPUP_SETTLE_MS = 1500;
+
+/**
+ * Popup from a sign-in button: same session as the service, closes itself when done. If it
+ * lands back on the service's own host and stays (a whole login run in the popup), that page
+ * moves into the service and the popup closes.
+ */
+function attachAuthPopup(win, service, opener) {
   win.setMenuBarVisibility(false);
   const popup = win.webContents;
+  popup.on('did-navigate', (_event, url) => {
+    if (!service || isAuthUrl(url) || hostOf(url) !== hostOf(service.url)) return;
+    setTimeout(() => {
+      if (win.isDestroyed() || popup.getURL() !== url) return;
+      if (opener && !opener.isDestroyed()) opener.loadURL(url);
+      win.close();
+    }, AUTH_POPUP_SETTLE_MS);
+  });
   popup.setWindowOpenHandler(({ url }) => {
     if (isAuthUrl(url)) return { action: 'allow' };
     openInDefaultBrowser(url);
@@ -243,16 +257,24 @@ function attachAuthPopup(win, service) {
     openInDefaultBrowser(url);
     if (!win.isDestroyed()) win.close();
   });
-  popup.on('did-create-window', (child) => attachAuthPopup(child, service));
+  popup.on('did-create-window', (child) => attachAuthPopup(child, service, opener));
 }
 
 function attachWebviewLinkHandlers(contents) {
   contents.on('did-create-window', (win) => {
-    attachAuthPopup(win, serviceForWebContents(contents));
+    attachAuthPopup(win, serviceForWebContents(contents), contents);
   });
 
-  contents.setWindowOpenHandler(({ url }) => {
+  contents.setWindowOpenHandler(({ url, disposition }) => {
     const service = serviceForWebContents(contents);
+    // A sign-in link that opens a tab ("Fazer login" on a landing page) signs in right in the
+    // service; only real popups (window.open with a size) become a window.
+    if (isAuthUrl(url) && disposition !== 'new-window') {
+      setImmediate(() => {
+        if (!contents.isDestroyed()) contents.loadURL(url);
+      });
+      return { action: 'deny' };
+    }
     if (isAuthUrl(url) || url === 'about:blank') {
       return {
         action: 'allow',
@@ -1285,10 +1307,13 @@ ipcMain.on('orbit:notify', (event, payload) => {
 /**
  * Guest asks for its service's saved login. Only the service's own webview, only its main
  * frame (not an embedded iframe) and only over https.
+ * `{ retry: true }`: not answerable yet (webview not registered, keyring not ready at startup);
+ * the guest asks again on its next poll instead of giving up on the page.
  */
+let credentialsUnreadableLogged = false;
 ipcMain.handle('orbit:credentials-fill', (event) => {
   const serviceId = serviceIdForContents(event.sender);
-  if (!serviceId) return null;
+  if (!serviceId) return { retry: true };
   if (event.senderFrame !== event.sender.mainFrame) return null;
   let url;
   try {
@@ -1297,7 +1322,14 @@ ipcMain.handle('orbit:credentials-fill', (event) => {
     return null;
   }
   if (url.protocol !== 'https:') return null;
-  return credentials.get(serviceId);
+  if (!credentials.has(serviceId)) return null;
+  const creds = credentials.get(serviceId);
+  if (creds) return creds;
+  if (!credentialsUnreadableLogged) {
+    credentialsUnreadableLogged = true;
+    console.warn('[orbit] login salvo ainda ilegível (cofre de senhas indisponível?)');
+  }
+  return { retry: true };
 });
 
 function notifyGuestCredentials(serviceId) {

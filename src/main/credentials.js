@@ -96,6 +96,10 @@ function remove(serviceId) {
   save();
 }
 
+function has(serviceId) {
+  return Boolean(load()[serviceId]);
+}
+
 /** Plain credentials for filling the service's login form, or null. */
 function get(serviceId) {
   const entry = load()[serviceId];
@@ -106,4 +110,4 @@ function get(serviceId) {
   return { username, password };
 }
 
-module.exports = { summary, set, remove, get };
+module.exports = { summary, set, remove, has, get };

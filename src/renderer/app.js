@@ -1090,6 +1090,14 @@ function createSplitPairButton(split) {
   members.forEach((svc, slot) => {
     btn.append(createHalf(svc, slot, members.length, state.activeServiceId === svc.id));
   });
+  // Clicks on the lines between panes land here: open the split on its last-used pane.
+  btn.addEventListener('click', () => {
+    if (split.ids.includes(state.activeServiceId)) return;
+    const id = [...split.ids].sort(
+      (a, b) => (lastUsedAt.get(b) || 0) - (lastUsedAt.get(a) || 0)
+    )[0];
+    btn.querySelector(`.split-half[data-id="${id}"]`)?.click();
+  });
   return btn;
 }
 
